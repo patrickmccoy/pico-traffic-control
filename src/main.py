@@ -11,6 +11,10 @@ red_led = Pin(config.RED_LED, Pin.OUT)
 yellow_led = Pin(config.YELLOW_LED, Pin.OUT)
 green_led = Pin(config.GREEN_LED, Pin.OUT)
 
+red2_led = Pin(config.RED2_LED, Pin.OUT)
+yellow2_led = Pin(config.YELLOW2_LED, Pin.OUT)
+green2_led = Pin(config.GREEN2_LED, Pin.OUT)
+
 
 def start_wifi():
     if not config.WIFI_ENABLED:
@@ -57,10 +61,19 @@ def main():
     print("pico-traffic-control running; Ctrl-C to stop")
     while True:
         cycle_light(red_led, yellow_led, green_led, "RED")
-        time.sleep(5.0)
+        cycle_light(red2_led, yellow2_led, green2_led, "RED")
+        time.sleep(1.0)
         cycle_light(red_led, yellow_led, green_led, "GREEN")
         time.sleep(5.0)
         cycle_light(red_led, yellow_led, green_led, "YELLOW")
+        time.sleep(2.0)
+
+        cycle_light(red_led, yellow_led, green_led, "RED")
+        cycle_light(red2_led, yellow2_led, green2_led, "RED")
+        time.sleep(1.0)
+        cycle_light(red2_led, yellow2_led, green2_led, "GREEN")
+        time.sleep(5.0)
+        cycle_light(red2_led, yellow2_led, green2_led, "YELLOW")
         time.sleep(2.0)
 
 
