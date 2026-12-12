@@ -1,0 +1,54 @@
+# Common tasks. Set PORT to target a specific board, e.g. `make deploy PORT=/dev/cu.usbmodem1101`.
+PORT ?= auto
+MPREMOTE := uv run mpremote connect $(PORT)
+DEVICE_FILES := $(filter-out src/secrets.example.py,$(wildcard src/*.py))
+
+.PHONY: help setup flash deploy run repl ls reset wipe lint check-device
+
+help:
+	@echo "setup   Install host tools (mpremote, stubs, ruff) with uv"
+	@echo "flash   Download MicroPython and copy it to a board in BOOTSEL mode"
+	@echo "deploy  Copy src/ to the board and soft-reset it"
+	@echo "run     Run src/main.py on the board without copying it"
+	@echo "repl    Open the MicroPython REPL (Ctrl-] to exit)"
+	@echo "ls      List files on the board"
+	@echo "reset   Soft-reset the board"
+	@echo "wipe    Delete all files from the board's filesystem"
+	@echo "lint    Lint src/ with ruff"
+
+setup:
+	uv sync
+
+flash:
+	./scripts/flash-firmware.sh
+
+# Fail early with a useful hint if no MicroPython board is on USB.
+check-device:
+	@uv run mpremote connect list 2>/dev/null | grep -q "2e8a:0005" || { \
+	  echo "No MicroPython board found on USB."; \
+	  if [ -d /Volumes/RPI-RP2 ]; then \
+	    echo "The board is in BOOTSEL mode (RPI-RP2 is mounted): run 'make flash', or unplug and replug it without holding BOOTSEL."; \
+	  else \
+	    echo "Plug the Pico W in (without holding BOOTSEL), check the cable carries data, and run 'make flash' if MicroPython isn't installed yet."; \
+	  fi; exit 1; }
+
+deploy: check-device
+	$(MPREMOTE) cp $(DEVICE_FILES) : + cp -r src/lib : + soft-reset
+
+run: check-device
+	$(MPREMOTE) mount src run src/main.py
+
+repl: check-device
+	$(MPREMOTE) repl
+
+ls: check-device
+	$(MPREMOTE) fs tree
+
+reset: check-device
+	$(MPREMOTE) soft-reset
+
+wipe: check-device
+	$(MPREMOTE) rm -rv :
+
+lint:
+	uv run ruff check src

@@ -1,0 +1,27 @@
+[project]
+name = "pico-traffic-control"
+version = "0.1.0"
+description = "Traffic signal controls on a Raspberry Pi Pico W board (MicroPython)."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "mpremote>=1.24",
+    "micropython-rp2-rpi_pico_w-stubs",
+    "ruff>=0.6",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+target-version = "py310"
+src = ["src", "src/lib"]
+
+[tool.pyright]
+include = ["src"]
+extraPaths = ["src", "src/lib"]
+typeCheckingMode = "basic"
+reportMissingModuleSource = false

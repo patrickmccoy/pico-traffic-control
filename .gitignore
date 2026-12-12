@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Project
+src/secrets.py
+firmware/*.uf2
+!src/lib/
