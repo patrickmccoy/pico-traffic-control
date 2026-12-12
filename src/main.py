@@ -5,7 +5,11 @@ from machine import Pin
 
 import config
 
-led = Pin(config.STATUS_LED, Pin.OUT)
+status_led = Pin(config.STATUS_LED, Pin.OUT)
+
+red_led = Pin(config.RED_LED, Pin.OUT)
+yellow_led = Pin(config.YELLOW_LED, Pin.OUT)
+green_led = Pin(config.GREEN_LED, Pin.OUT)
 
 
 def start_wifi():
@@ -20,17 +24,44 @@ def start_wifi():
 
     return wifi.connect(secrets.WIFI_SSID, secrets.WIFI_PASSWORD, config.WIFI_TIMEOUT_S)
 
+def all_off():
+    red_led.off()
+    yellow_led.off()
+    green_led.off()
+
+def toggle_all():
+    for led in [red_led, yellow_led, green_led]:
+        led.toggle()
+
+def cycle_light(red_led, yellow_led, green_led, state):
+    if state == "RED":
+        green_led.off()
+        yellow_led.off()
+        red_led.on()
+    elif state == "YELLOW":
+        green_led.off()
+        red_led.off()
+        yellow_led.on()
+    elif state == "GREEN":
+        yellow_led.off()
+        red_led.off()
+        green_led.on()
+    else:
+        all_off()
+
 
 def main():
-    led.on()
+    status_led.on()
+    all_off()
     start_wifi()
     print("pico-traffic-control running; Ctrl-C to stop")
     while True:
-        led.toggle()
-        if led.value() == 1:
-            time.sleep(1.5)
-        else:
-            time.sleep(0.5)
+        cycle_light(red_led, yellow_led, green_led, "RED")
+        time.sleep(5.0)
+        cycle_light(red_led, yellow_led, green_led, "GREEN")
+        time.sleep(5.0)
+        cycle_light(red_led, yellow_led, green_led, "YELLOW")
+        time.sleep(2.0)
 
 
 main()
