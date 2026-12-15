@@ -11,6 +11,7 @@ dev = [
     "mpremote>=1.24",
     "micropython-rp2-rpi_pico_w-stubs",
     "ruff>=0.6",
+    "pytest>=8",
 ]
 
 [tool.uv]
@@ -19,6 +20,11 @@ package = false
 [tool.ruff]
 target-version = "py310"
 src = ["src", "src/lib"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# tests/fakes provides a stand-in for MicroPython's machine module.
+pythonpath = ["src", "src/lib", "tests", "tests/fakes"]
 
 [tool.pyright]
 include = ["src"]

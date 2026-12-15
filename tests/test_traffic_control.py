@@ -1,0 +1,182 @@
+import pytest
+from conftest import FakeI2C
+
+from ht16k33_matrix import BicolorMatrix8x8
+from status_led import StatusLed
+from traffic_control import (
+    GREEN,
+    RED,
+    YELLOW,
+    Phase,
+    TrafficControl,
+    TrafficLight,
+    standard_cycle,
+    validate_phases,
+)
+from walk_button import WalkButton
+from walk_signal import DONT_WALK, PED_CLEAR, WALK, WalkSignal
+
+TIMES = {"primary_green_ms": 8000, "secondary_green_ms": 5000, "yellow_ms": 2000, "all_red_ms": 1000,
+             "walk_ms": 7000, "ped_clear_ms": 10000}
+
+
+def make_controller(clock, i2c=None, matrix=True):
+    i2c = i2c or FakeI2C()
+    walk_signal = WalkSignal(BicolorMatrix8x8(i2c) if matrix else None, flash_ms=500)
+    button = WalkButton(9)
+    led = StatusLed("LED", ack_ms=1000, toggle_ms=100)
+    control = TrafficControl(
+        TrafficLight(6, 7, 8), TrafficLight(10, 11, 12), walk_signal,
+        standard_cycle(**TIMES), 2000, walk_button=button, status_led=led,
+    )
+    return control, button, led, i2c
+
+
+def run(control, clock, ms, step=50):
+    """Tick for ms milliseconds, returning the names of phases entered, in order."""
+    seen = []
+    for _ in range(ms // step):
+        clock.advance(step)
+        before = control._index
+        control.tick()
+        if control._index != before:
+            seen.append(control.phase.name)
+    return seen
+
+
+def test_standard_cycle_is_valid():
+    validate_phases(standard_cycle(**TIMES), 2000)
+
+
+@pytest.mark.parametrize("phases, message", [
+    ([Phase("r", RED, RED, 1000), Phase("c", RED, RED, 1000, ped=PED_CLEAR)],
+     "cannot go dont_walk to ped_clear"),
+    ([Phase("w", GREEN, RED, 1000, ped=WALK)], "walk signal on while traffic is released"),
+    ([Phase("r", RED, RED, 1000), Phase("w", RED, RED, 1000, ped=WALK)], "cannot go walk to dont_walk"),
+    ([Phase("r", RED, RED, 1000), Phase("w", RED, RED, 1000, ped=WALK),
+      Phase("c", RED, RED, 1000, ped=PED_CLEAR), Phase("g", GREEN, RED, 1000), Phase("y", YELLOW, RED, 2000)],
+     "no all-red gap after the walk"),
+    ([Phase("w", RED, RED, 1000, ped=WALK, on_demand=True)], "every phase is on demand"),
+])
+def test_validation_rejects_unsafe_walk_tables(phases, message):
+    with pytest.raises(ValueError, match=message):
+        validate_phases(phases, 2000)
+
+
+def test_walk_slots_are_skipped_without_a_request(clock):
+    control, *_ = make_controller(clock)
+    seen = run(control, clock, 30000)
+    assert "walk" not in seen
+    assert seen[:6] == ["primary green", "primary yellow", "all red", "secondary green",
+                        "secondary yellow", "all red"]
+    assert not control.faulted
+
+
+def test_request_is_served_once_at_the_next_slot(clock):
+    control, button, *_ = make_controller(clock)
+    run(control, clock, 2000)  # into primary green
+    button._pin.press()
+    seen = run(control, clock, 60000)
+    assert seen[:5] == ["primary yellow", "walk", "ped clearance", "all red", "secondary green"]
+    assert seen.count("walk") == 1
+    assert not control.faulted
+
+
+def test_second_slot_serves_a_request_made_during_secondary_green(clock):
+    control, button, *_ = make_controller(clock)
+    run(control, clock, 13500)  # past primary yellow, into secondary green
+    assert control.phase.name == "secondary green"
+    button._pin.press()
+    seen = run(control, clock, 8000)
+    assert seen == ["secondary yellow", "walk"]
+
+
+def test_walk_signal_follows_phases(clock):
+    control, button, *_ = make_controller(clock)
+    assert control.walk_signal.state == DONT_WALK
+    button._pin.press()
+    run(control, clock, 11000)  # through primary green and yellow
+    assert control.phase.name == "walk"
+    assert control.walk_signal.state == WALK
+    run(control, clock, 7000)
+    assert control.walk_signal.state == PED_CLEAR
+    run(control, clock, 10000)
+    assert control.phase.name == "all red"
+    assert control.walk_signal.state == DONT_WALK
+
+
+def test_press_during_walk_is_ignored(clock):
+    control, button, _led, _ = make_controller(clock)
+    button._pin.press()
+    run(control, clock, 11000)
+    assert control.phase.name == "walk"
+    clock.advance(500)  # get past the button lockout
+    button._pin.press()
+    control.tick()
+    assert not control.walk_pending
+
+
+def test_press_acknowledged_by_rapid_blink_then_steady(clock):
+    control, button, led, _ = make_controller(clock)
+    assert led._led.value() == 1
+    button._pin.press()
+    values = []
+    for _ in range(20):  # 1 s at 50 ms ticks
+        clock.advance(50)
+        control.tick()
+        values.append(led._led.value())
+    assert 0 in values and 1 in values
+    clock.advance(100)
+    control.tick()
+    assert led._led.value() == 1
+
+
+def test_missing_display_faults_at_startup(clock):
+    control, *_ = make_controller(clock, matrix=False)
+    assert control.faulted
+    assert "display" in control.fault_reason
+
+
+def test_display_error_mid_cycle_faults_with_traffic_red_flashing(clock):
+    control, button, _, i2c = make_controller(clock)
+    run(control, clock, 2000)
+    i2c.fail = True
+    button._pin.press()
+    run(control, clock, 15000)  # reaches the walk slot, display write fails
+    assert control.faulted
+    assert control.primary.green.value() == 0 and control.secondary.green.value() == 0
+    reds = set()
+    for _ in range(40):
+        clock.advance(50)
+        control.tick()
+        reds.add(control.primary.red.value())
+    assert reds == {0, 1}
+
+
+def test_ped_clearance_flashes_the_hand(clock):
+    control, button, _, i2c = make_controller(clock)
+    button._pin.press()
+    run(control, clock, 18000)  # into ped clearance
+    assert control.phase.name == "ped clearance"
+    frames = set()
+    for _ in range(40):
+        clock.advance(50)
+        control.tick()
+        frames.add(i2c.writes[-1][1])
+    assert len(frames) == 2  # hand and blank
+
+
+def test_bench_mode_runs_walks_without_a_display(clock, capsys):
+    walk_signal = WalkSignal(None, flash_ms=500, bench=True)
+    button = WalkButton(9)
+    control = TrafficControl(
+        TrafficLight(6, 7, 8), TrafficLight(10, 11, 12), walk_signal,
+        standard_cycle(**TIMES), 2000, walk_button=button,
+    )
+    button._pin.press()
+    seen = run(control, clock, 30000)
+    assert not control.faulted
+    assert "walk" in seen and "ped clearance" in seen
+    out = capsys.readouterr().out
+    assert "walk signal (bench mode): walk" in out
+    assert "walk signal (bench mode): ped_clear" in out

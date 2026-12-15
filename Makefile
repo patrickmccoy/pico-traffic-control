@@ -3,7 +3,7 @@ PORT ?= auto
 MPREMOTE := uv run mpremote connect $(PORT)
 DEVICE_FILES := $(filter-out src/secrets.example.py,$(wildcard src/*.py))
 
-.PHONY: help setup flash deploy run repl ls reset wipe lint check-device
+.PHONY: help setup flash deploy run repl ls reset wipe lint test check-device
 
 help:
 	@echo "setup   Install host tools (mpremote, stubs, ruff) with uv"
@@ -14,7 +14,8 @@ help:
 	@echo "ls      List files on the board"
 	@echo "reset   Soft-reset the board"
 	@echo "wipe    Delete all files from the board's filesystem"
-	@echo "lint    Lint src/ with ruff"
+	@echo "lint    Lint src/ and tests/ with ruff"
+	@echo "test    Run the host-side tests (no board needed)"
 
 setup:
 	uv sync
@@ -35,8 +36,10 @@ check-device:
 deploy: check-device
 	$(MPREMOTE) cp $(DEVICE_FILES) : + cp -r src/lib : + soft-reset
 
+# src is mounted at /remote; put /remote/lib on the path so src/lib modules
+# win over any older copies deployed to the board's /lib.
 run: check-device
-	$(MPREMOTE) mount src run src/main.py
+	$(MPREMOTE) mount src exec "import sys; sys.path.insert(0, '/remote/lib')" run src/main.py
 
 repl: check-device
 	$(MPREMOTE) repl
@@ -51,4 +54,7 @@ wipe: check-device
 	$(MPREMOTE) rm -rv :
 
 lint:
-	uv run ruff check src
+	uv run ruff check src tests
+
+test:
+	uv run pytest
