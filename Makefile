@@ -8,11 +8,11 @@ DEVICE_FILES := $(filter-out src/secrets.example.py,$(wildcard src/*.py))
 help:
 	@echo "setup   Install host tools (mpremote, stubs, ruff) with uv"
 	@echo "flash   Download MicroPython and copy it to a board in BOOTSEL mode"
-	@echo "deploy  Copy src/ to the board and soft-reset it"
+	@echo "deploy  Copy src/ to the board and restart it"
 	@echo "run     Run src/main.py on the board without copying it"
 	@echo "repl    Open the MicroPython REPL (Ctrl-] to exit)"
 	@echo "ls      List files on the board"
-	@echo "reset   Soft-reset the board"
+	@echo "reset   Restart the board (hard reset, runs main.py)"
 	@echo "wipe    Delete all files from the board's filesystem"
 	@echo "lint    Lint src/ and tests/ with ruff"
 	@echo "test    Run the host-side tests (no board needed)"
@@ -34,7 +34,7 @@ check-device:
 	  fi; exit 1; }
 
 deploy: check-device
-	$(MPREMOTE) cp $(DEVICE_FILES) : + cp -r src/lib : + cp -r src/www : + soft-reset
+	$(MPREMOTE) cp $(DEVICE_FILES) : + cp -r src/lib : + cp -r src/www : + reset
 
 # src is mounted at /remote; put /remote/lib on the path so src/lib modules
 # win over any older copies deployed to the board's /lib.
@@ -48,7 +48,7 @@ ls: check-device
 	$(MPREMOTE) fs tree
 
 reset: check-device
-	$(MPREMOTE) soft-reset
+	$(MPREMOTE) reset
 
 wipe: check-device
 	$(MPREMOTE) rm -rv :

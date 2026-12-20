@@ -77,11 +77,11 @@ To use another release, set `MICROPYTHON_VERSION` and `FIRMWARE_DATE` to match a
 
 | Command       | What it does                                             |
 |---------------|----------------------------------------------------------|
-| `make deploy` | Copy `src/` to the board and soft-reset it               |
+| `make deploy` | Copy `src/` to the board and restart it                  |
 | `make run`    | Run `src/main.py` from your computer without copying it  |
 | `make repl`   | Open the MicroPython REPL (`Ctrl-]` to exit)             |
 | `make ls`     | List files on the board                                  |
-| `make reset`  | Soft-reset the board                                     |
+| `make reset`  | Restart the board (hard reset, so `main.py` runs)        |
 | `make wipe`   | Delete every file from the board                         |
 | `make lint`   | Lint `src/` and `tests/` with ruff                       |
 | `make test`   | Run the host-side tests (no board needed)                |

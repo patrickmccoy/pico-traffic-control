@@ -100,7 +100,7 @@
       <tr><td>Uptime</td><td id="sys-uptime">–</td></tr>
       <tr><td>Wi-Fi</td><td id="sys-wifi">–</td></tr>
       <tr><td>IP / signal</td><td id="sys-ip">–</td></tr>
-      <tr><td>Free memory</td><td id="sys-mem">–</td></tr>
+      <tr><td>Free memory (after GC)</td><td id="sys-mem">–</td></tr>
       <tr><td>Firmware</td><td id="sys-fw">–</td></tr>
       <tr><td>Web requests / errors</td><td id="sys-web">–</td></tr>
     </table>
@@ -121,7 +121,11 @@
 </main>
 
 <script>
-const POLL_MS = 500, TIMEOUT_MS = 2000, MAX_EVENTS = 100;
+const POLL_MS = 500, TIMEOUT_MS = 3000, MAX_EVENTS = 100;
+// Wi-Fi drops the odd packet; only call the link down after this many
+// failed polls in a row, so a single slow response doesn't flash an error.
+const FAILS_BEFORE_OFFLINE = 3;
+let fails = 0;
 // The first request gets everything; later ones pass ?since= so the Pico only
 // sends new events and skips the unchanging phase table.
 let phases = null, events = [], lastSeq = null;
@@ -219,10 +223,17 @@ async function poll() {
     const r = await fetch(url, { signal: ctrl.signal, cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     render(await r.json());
+    fails = 0;
   } catch (e) {
-    $("badge").className = "badge stale";
-    $("badge").textContent = "NO CONNECTION";
-    $("updated").textContent = "last error: " + e.message;
+    fails += 1;
+    const why = e.name === "AbortError" ? "timed out" : e.message;
+    if (fails >= FAILS_BEFORE_OFFLINE) {
+      $("badge").className = "badge stale";
+      $("badge").textContent = "NO CONNECTION";
+      $("updated").textContent = `last error: ${why} (${fails} in a row)`;
+    } else {
+      $("updated").textContent = `retrying (${why})`;
+    }
   } finally {
     clearTimeout(timer);
     setTimeout(poll, POLL_MS);

@@ -23,6 +23,7 @@ class WifiManager:
         ap_password,
         hostname=None,
         connect_timeout_ms=15000,
+        power_save=True,
         check_ms=5000,
         poll_ms=250,
         log=print,
@@ -33,6 +34,7 @@ class WifiManager:
         self._ap_password = ap_password
         self._hostname = hostname
         self._connect_timeout_ms = connect_timeout_ms
+        self._power_save = power_save
         self._check_ms = check_ms
         self._poll_ms = poll_ms
         self._log = log
@@ -63,6 +65,12 @@ class WifiManager:
         self.mode = CONNECTING
         sta = self._sta
         sta.active(True)
+        if not self._power_save:
+            # Must follow active(True); the setting doesn't survive a reset.
+            try:
+                sta.config(pm=network.WLAN.PM_NONE)
+            except (AttributeError, ValueError, OSError) as e:
+                self._log(f"wifi: could not turn off power saving: {e}")
         sta.connect(self._ssid, self._password)
         for _ in range(self._connect_timeout_ms // self._poll_ms):
             if sta.isconnected():

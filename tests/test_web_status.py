@@ -95,3 +95,66 @@ def test_real_page_exists_and_polls_the_api():
     text = page.read_text()
     assert "/api/status" in text
     assert "http://" not in text and "https://" not in text  # no external resources
+
+
+class ChunkReader:
+    """A stream reader that hands back the request in fixed-size pieces."""
+
+    def __init__(self, data, size):
+        self._pieces = [data[i : i + size] for i in range(0, len(data), size)]
+        self.reads = 0
+
+    async def read(self, _n):
+        self.reads += 1
+        return self._pieces.pop(0) if self._pieces else b""
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 5, 256])
+def test_request_line_read_across_any_split(size):
+    data = b"GET /api/status?since=4 HTTP/1.1\r\nHost: x\r\nAccept: */*\r\n\r\n"
+    line = asyncio.run(web_status.read_request_line(ChunkReader(data, size)))
+    assert line == b"GET /api/status?since=4 HTTP/1.1\r\n"
+
+
+def test_request_head_is_read_to_the_end_then_stops():
+    data = b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"
+    reader = ChunkReader(data + b"trailing body", 4)
+    asyncio.run(web_status.read_request_line(reader))
+    assert reader._pieces  # the blank line ended the head; nothing more read
+
+
+def test_client_closing_early_gives_empty_line():
+    assert asyncio.run(web_status.read_request_line(ChunkReader(b"GET / HT", 4))) == b""
+    assert asyncio.run(web_status.read_request_line(ChunkReader(b"", 4))) == b""
+
+
+def test_oversized_request_head_is_refused():
+    data = b"GET / HTTP/1.1\r\n" + b"X-Pad: " + b"a" * web_status.MAX_REQUEST_BYTES + b"\r\n\r\n"
+    with pytest.raises(ValueError):
+        asyncio.run(web_status.read_request_line(ChunkReader(data, 256)))
+
+
+def test_response_is_one_write():
+    class Writer:
+        def __init__(self):
+            self.writes = []
+
+        def write(self, b):
+            self.writes.append(b)
+
+        async def drain(self):
+            pass
+
+        def close(self):
+            pass
+
+        async def wait_closed(self):
+            pass
+
+    srv = StatusServer(status, log=lambda m: None)
+    writer = Writer()
+    reader = ChunkReader(b"GET /api/status HTTP/1.1\r\nHost: x\r\n\r\n", 7)
+    asyncio.run(srv._handle(reader, writer))
+    assert len(writer.writes) == 1
+    head, body = writer.writes[0].split(b"\r\n\r\n", 1)
+    assert head.startswith(b"HTTP/1.0 200") and json.loads(body) == status()

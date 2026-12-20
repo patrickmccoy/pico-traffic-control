@@ -5,13 +5,20 @@
 #
 # Nothing here can change the signals. Each request is handled quickly and
 # every error is contained, so the controller task is never held up or broken.
+#
+# The Pico's heap is small, so the request path keeps allocations down: the
+# request is read in a few chunks under a single timeout (not a task per header
+# line), the response goes out in one write, and the heap is collected after
+# every request so garbage never builds up between polls.
 import asyncio
+import gc
 import json
 
 PAGE_PATH = "www/index.html"
 REQUEST_TIMEOUT_S = 5
-MAX_HEADER_LINES = 50
-CHUNK = 512
+MAX_REQUEST_BYTES = 4096
+READ_CHUNK = 256
+FILE_CHUNK = 1024
 
 _REASONS = {200: "OK", 400: "Bad Request", 404: "Not Found", 405: "Method Not Allowed"}
 
@@ -48,6 +55,41 @@ def _since(query):
     return None
 
 
+async def read_request_line(reader):
+    """Read a request's head and return its first line (bytes).
+
+    The headers are read and discarded: closing a socket with unread data
+    makes lwIP send a reset, which can arrive before the client reads the
+    response. Returns b"" if the client closes before sending a line.
+    """
+    data = b""
+    line = None
+    total = 0
+    while True:
+        chunk = await reader.read(READ_CHUNK)
+        if not chunk:
+            return line or b""
+        total += len(chunk)
+        if total > MAX_REQUEST_BYTES:
+            raise ValueError("request head too large")
+        data += chunk
+        if line is None:
+            end = data.find(b"\n")
+            if end < 0:
+                continue
+            line = data[: end + 1]
+        if b"\r\n\r\n" in data or b"\n\n" in data:
+            return line
+        data = data[-3:]  # enough to spot an end marker split across reads
+
+
+def heap_free():
+    """Collect garbage and return the free heap, or None off the Pico."""
+    gc.collect()
+    mem_free = getattr(gc, "mem_free", None)
+    return mem_free() if mem_free else None
+
+
 def response_head(code, content_type, length=None):
     lines = [
         f"HTTP/1.0 {code} {_REASONS.get(code, '')}",
@@ -67,6 +109,7 @@ class StatusServer:
         self._log = log
         self.requests = 0
         self.errors = 0
+        self.heap_free = heap_free()  # as of the end of the last request
 
     async def start(self, host="0.0.0.0"):
         server = await asyncio.start_server(self._handle, host, self._port)
@@ -76,21 +119,17 @@ class StatusServer:
     async def _handle(self, reader, writer):
         self.requests += 1
         try:
-            line = await asyncio.wait_for(reader.readline(), REQUEST_TIMEOUT_S)
-            # Read and ignore the headers.
-            for _ in range(MAX_HEADER_LINES):
-                header = await asyncio.wait_for(reader.readline(), REQUEST_TIMEOUT_S)
-                if not header or header in (b"\r\n", b"\n"):
-                    break
-            request = line.decode("utf-8", "replace") if line else ""
+            line = await asyncio.wait_for(read_request_line(reader), REQUEST_TIMEOUT_S)
+            request = line.decode("utf-8", "replace")
             code, content_type, body = route(request, self._status_fn)
             head_only = request.startswith("HEAD ")
             if isinstance(body, str):
                 await self._send_file(writer, code, content_type, body, head_only)
             else:
-                writer.write(response_head(code, content_type, len(body)))
-                if not head_only:
-                    writer.write(body)
+                # One write, so the response leaves as one segment rather than
+                # a header segment that waits on the client's delayed ACK.
+                head = response_head(code, content_type, len(body))
+                writer.write(head if head_only else head + body)
                 await writer.drain()
         except Exception as e:  # noqa: BLE001 — never let a bad request reach the controller
             self.errors += 1
@@ -101,23 +140,26 @@ class StatusServer:
                 await writer.wait_closed()
             except Exception:  # noqa: BLE001, S110 — client already gone; nothing to do
                 pass
+            self.heap_free = heap_free()
 
     async def _send_file(self, writer, code, content_type, path, head_only):
         try:
             # MicroPython has no async file I/O; reads below are small chunks.
             f = open(path, "rb")  # noqa: ASYNC230, SIM115 — closed by the with block below
         except OSError:
-            writer.write(response_head(404, "text/plain"))
-            writer.write(b"status page file missing\n")
+            writer.write(response_head(404, "text/plain") + b"status page file missing\n")
             await writer.drain()
             return
         with f:
-            writer.write(response_head(code, content_type))
-            if not head_only:
-                while True:
-                    chunk = f.read(CHUNK)
-                    if not chunk:
-                        break
-                    writer.write(chunk)
+            head = response_head(code, content_type)
+            if head_only:
+                writer.write(head)
+            else:
+                chunk = f.read(FILE_CHUNK)
+                writer.write(head + chunk)
+                while chunk:
                     await writer.drain()
+                    chunk = f.read(FILE_CHUNK)
+                    if chunk:
+                        writer.write(chunk)
             await writer.drain()

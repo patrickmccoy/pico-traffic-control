@@ -1,6 +1,5 @@
 # main.py — runs automatically after boot.py.
 import asyncio
-import gc
 import os
 import time
 
@@ -31,6 +30,7 @@ def make_wifi(log):
         getattr(secrets, "AP_PASSWORD", None),
         hostname=config.HOSTNAME,
         connect_timeout_ms=config.WIFI_CONNECT_TIMEOUT_MS,
+        power_save=config.WIFI_POWER_SAVE,
         log=log,
     )
 
@@ -103,14 +103,19 @@ async def control_loop(control):
         await asyncio.sleep_ms(config.TICK_MS)
 
 
+FIRMWARE = os.uname().release
+
+
 def status(control, wifi, server, since=None):
     snap = control.snapshot(since)
     snap["system"] = {
-        "firmware": os.uname().release,
-        "mem_free": gc.mem_free(),
+        "firmware": FIRMWARE,
+        # Free heap after the last request's collection: steady and cheap,
+        # where gc.mem_free() here would scan the whole heap (about 6 ms).
+        "mem_free": server.heap_free,
         "wifi": wifi.info() if wifi else {"mode": "disabled"},
-        "web_requests": server.requests if server else 0,
-        "web_errors": server.errors if server else 0,
+        "web_requests": server.requests,
+        "web_errors": server.errors,
     }
     return snap
 

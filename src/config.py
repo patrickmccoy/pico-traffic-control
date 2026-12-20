@@ -53,6 +53,10 @@ TICK_MS = 50
 # secrets.py) at http://192.168.4.1 until reset.
 WIFI_ENABLED = True
 WIFI_CONNECT_TIMEOUT_MS = 15000
+# The radio's default power saving sleeps between beacons, adding up to ~200 ms
+# to every packet (and worse under load). Off costs a little current, which is
+# fine on wall power, and keeps the status page responsive.
+WIFI_POWER_SAVE = False
 AP_SSID = "traffic-cabinet"
 HOSTNAME = "traffic-cabinet"
 WEB_PORT = 80

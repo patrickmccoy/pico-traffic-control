@@ -13,10 +13,11 @@ def fresh_network():
     network.reset()
 
 
-def manager(ssid="home", ap_password="cabinet-pass", log=None):
+def manager(ssid="home", ap_password="cabinet-pass", log=None, power_save=True):
     return WifiManager(
         ssid, "pw", "traffic-cabinet", ap_password, hostname="traffic-cabinet",
-        connect_timeout_ms=40, check_ms=5, poll_ms=10, log=log or (lambda m: None),
+        connect_timeout_ms=40, power_save=power_save, check_ms=5, poll_ms=10,
+        log=log or (lambda m: None),
     )
 
 
@@ -36,6 +37,16 @@ def test_joins_network():
     assert m.mode == STATION
     assert m.info() == {"mode": STATION, "ssid": "home", "ip": "10.0.0.42", "rssi": -60}
     assert network.hostname() == "traffic-cabinet"
+
+
+def test_power_saving_left_alone_by_default():
+    asyncio.run(run_briefly(manager()))
+    assert "pm" not in network.WLAN(network.STA_IF).settings
+
+
+def test_power_saving_turned_off_when_asked():
+    asyncio.run(run_briefly(manager(power_save=False)))
+    assert network.WLAN(network.STA_IF).settings["pm"] == network.WLAN.PM_NONE
 
 
 def test_falls_back_to_access_point_when_join_fails():

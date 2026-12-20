@@ -47,6 +47,12 @@ def WLAN(kind):
     return _interfaces.setdefault(kind, _Iface(kind))
 
 
+# Power management modes, as constants on the WLAN class in MicroPython.
+WLAN.PM_NONE = 0x10
+WLAN.PM_PERFORMANCE = 0xA11142
+WLAN.PM_POWERSAVE = 0x111022
+
+
 def hostname(name=None):
     global _hostname
     if name is not None:
