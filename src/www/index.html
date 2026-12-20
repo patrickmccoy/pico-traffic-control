@@ -77,6 +77,7 @@
     <h2>Pedestrian</h2>
     <table class="kv">
       <tr><td>Walk signal</td><td id="walk-state">–</td></tr>
+      <tr><td>Countdown</td><td id="walk-count">–</td></tr>
       <tr><td>Walk call pending</td><td id="walk-pending">–</td></tr>
       <tr><td>Last button press</td><td id="walk-last">–</td></tr>
       <tr><td>Display</td><td id="walk-mode">–</td></tr>
@@ -176,6 +177,7 @@ function render(s) {
   const w = s.walk;
   const walkOk = w.state === w.commanded || f.active;
   $("walk-state").innerHTML = `<span class="${walkOk ? "" : "mismatch"}">${esc(WALK[w.state] || w.state)}</span>`;
+  $("walk-count").textContent = w.countdown == null ? "dark" : w.countdown + " s";
   $("walk-pending").textContent = w.pending ? "yes — served at next walk slot" : "no";
   $("walk-last").textContent = w.last_press_ms == null ? "never" : "T+" + clock(w.last_press_ms) + " (" + clock(s.uptime_ms - w.last_press_ms) + " ago)";
   $("walk-mode").innerHTML = w.bench_mode ? '<span class="mismatch">BENCH MODE (display disabled)</span>' : "OLED";

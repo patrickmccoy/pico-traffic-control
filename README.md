@@ -9,7 +9,7 @@ src/                   Everything here is copied to the board's filesystem
   main.py              Application entry point (runs after boot.py)
   config.py            Pin assignments, signal timing and other settings
   traffic_control.py   Phase table, safety validation and the tick-driven controller
-  walk_signal.py       Walk / flashing hand / don't-walk icons on the OLED
+  walk_signal.py       Walk / flashing hand / don't-walk icons and countdown on the OLED
   walk_button.py       Debounced, interrupt-driven walk button
   status_led.py        Onboard LED: steady while running, rapid blink to acknowledge a walk press
   web_status.py        Read-only status web server (HTTP routing + asyncio server)
@@ -48,6 +48,8 @@ all red → primary green → primary yellow → [walk → flashing hand]
 ```
 
 The bracketed walk slots are exclusive pedestrian intervals (all traffic red). They only run when the walk button has been pressed; otherwise they are skipped. A press is acknowledged by a one-second rapid blink of the onboard LED.
+
+The walk OLED is laid out like a countdown signal head: the hand or walking person on the left, and during the flashing-hand clearance the seconds left in large seven-segment digits on the right (counting down to 1, then the steady hand). The digits are dark at all other times. Set `PED_COUNTDOWN_ENABLED = False` in `config.py` for the full-size icon alone.
 
 Safety rules are enforced twice:
 
@@ -106,7 +108,3 @@ The Pico W serves a read-only status page, the way a service tech checks a real 
 `GET /api/status` returns the same data as JSON. Add `?since=<event_seq>` to get only newer events (the page does this so each poll stays small).
 
 The controller, Wi-Fi and web server run as separate asyncio tasks, so connecting or serving the page never stops the lights. The page's tick timing shows the controller's worst tick-to-tick gap; opening the page can cause one slightly late tick while the full snapshot is built.
-
-## Roadmap
-
-- **Pedestrian countdown display.** A separate display that counts down the flashing-hand clearance interval.

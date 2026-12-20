@@ -267,7 +267,7 @@ class TrafficControl:
     def _show_ped(self, state, now):
         """Set the walk signal. Returns False (after faulting) if the display failed."""
         try:
-            self.walk_signal.show(state, now)
+            self.walk_signal.show(state, now, self.phase.duration_ms)
         except OSError as e:
             self.fault(f"walk signal display error: {e}")
             return False
@@ -347,6 +347,7 @@ class TrafficControl:
             "walk": {
                 "commanded": phase.ped,
                 "state": self.walk_signal.state,
+                "countdown": self.walk_signal.count,
                 "pending": self.walk_pending,
                 "last_press_ms": self.last_walk_press_ms,
                 "bench_mode": self.walk_signal.bench,

@@ -55,7 +55,7 @@ def open_walk_display():
         found = [hex(a) for a in i2c.scan()]
         print(f"walk signal display not found at {hex(config.OLED_ADDRESS)}: {e} (I2C scan: {found})")
         return None
-    return OledWalkDisplay(oled)
+    return OledWalkDisplay(oled, countdown=config.PED_COUNTDOWN_ENABLED)
 
 
 def build_controller():
@@ -65,13 +65,13 @@ def build_controller():
     if config.WALK_SIGNAL_ENABLED:
         # With no display, WalkSignal raises on every update and the controller
         # goes straight to fault mode rather than run with an unknown walk signal.
-        walk_signal = WalkSignal(open_walk_display(), config.PED_FLASH_MS)
+        walk_signal = WalkSignal(open_walk_display(), config.PED_FLASH_MS, countdown=config.PED_COUNTDOWN_ENABLED)
     else:
         print("*" * 60)
         print("* BENCH MODE: walk signal display disabled (config.py).")
         print("* Walk signal changes are printed here, not shown.")
         print("*" * 60)
-        walk_signal = WalkSignal(None, config.PED_FLASH_MS, bench=True)
+        walk_signal = WalkSignal(None, config.PED_FLASH_MS, bench=True, countdown=config.PED_COUNTDOWN_ENABLED)
     walk_button = WalkButton(config.WALK_BUTTON)
     phases = standard_cycle(
         config.PRIMARY_GREEN_MS,

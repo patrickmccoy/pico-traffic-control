@@ -36,12 +36,14 @@ class FakeDisplay:
 
     def __init__(self):
         self.frames = []
+        self.counts = []
         self.fail = False
 
-    def draw(self, rows):
+    def draw(self, rows, count=None):
         if self.fail:
             raise OSError(5, "EIO")
         self.frames.append(tuple(rows))
+        self.counts.append(count)
 
 
 class FakeOled:

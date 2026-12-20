@@ -19,9 +19,9 @@ TIMES = {"primary_green_ms": 8000, "secondary_green_ms": 5000, "yellow_ms": 2000
              "walk_ms": 7000, "ped_clear_ms": 10000}
 
 
-def make_controller(clock, display=True):
+def make_controller(clock, display=True, countdown=False):
     display = FakeDisplay() if display else None
-    walk_signal = WalkSignal(display, flash_ms=500)
+    walk_signal = WalkSignal(display, flash_ms=500, countdown=countdown)
     button = WalkButton(9)
     led = StatusLed("LED", ack_ms=1000, toggle_ms=100)
     control = TrafficControl(
@@ -164,6 +164,49 @@ def test_ped_clearance_flashes_the_hand(clock):
         control.tick()
         frames.add(display.frames[-1])
     assert frames == {HAND, BLANK}
+
+
+def test_countdown_runs_through_the_clearance_only(clock):
+    control, button, _, display = make_controller(clock, countdown=True)
+    button._pin.press()
+    run(control, clock, 11000)
+    assert control.phase.name == "walk"
+    assert control.walk_signal.count is None and display.counts[-1] is None
+    run(control, clock, 7000)
+    assert control.phase.name == "ped clearance"
+    assert display.counts[-1] == 10
+    shown = []
+    while control.phase.name == "ped clearance":
+        clock.advance(50)
+        control.tick()
+        shown.append(control.walk_signal.count)
+    # Every second from 10 down to 1, each for a full second, then dark.
+    assert [n for i, n in enumerate(shown) if i == 0 or n != shown[i - 1]] == [10, 9, 8, 7, 6, 5, 4, 3, 2, 1, None]
+    assert shown.count(5) == 20
+    assert control.walk_signal.state == DONT_WALK and display.counts[-1] is None
+    assert control.snapshot()["walk"]["countdown"] is None
+
+
+def test_countdown_stays_lit_while_the_hand_flashes(clock):
+    control, button, _, display = make_controller(clock, countdown=True)
+    button._pin.press()
+    run(control, clock, 18000)
+    start = len(display.frames)
+    run(control, clock, 3000)
+    frames = list(zip(display.frames[start:], display.counts[start:]))
+    assert {f for f, _ in frames} == {HAND, BLANK}
+    assert all(n is not None for _, n in frames)
+    # The count changes on a flash, so there's no extra redraw: two per second.
+    assert len(frames) == 6
+    assert control.snapshot()["walk"]["countdown"] == control.walk_signal.count
+
+
+def test_no_countdown_unless_enabled(clock):
+    control, button, _, display = make_controller(clock)
+    button._pin.press()
+    run(control, clock, 20000)
+    assert control.phase.name == "ped clearance"
+    assert set(display.counts) == {None}
 
 
 def test_bench_mode_runs_walks_without_a_display(clock, capsys):

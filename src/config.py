@@ -40,6 +40,9 @@ ALL_RED_MS = 1000
 WALK_MS = 7000  # steady walking person
 PED_CLEAR_MS = 10000  # flashing hand
 PED_FLASH_MS = 500
+# Count down the flashing-hand clearance in seconds, beside a half-size icon
+# on the walk OLED. False shows the full-size icon only.
+PED_COUNTDOWN_ENABLED = True
 
 # Onboard LED blinks rapidly for this long to acknowledge a walk request.
 ACK_BLINK_MS = 1000
