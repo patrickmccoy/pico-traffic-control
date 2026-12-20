@@ -1,7 +1,6 @@
 import pytest
-from conftest import FakeI2C
+from conftest import FakeDisplay
 
-from ht16k33_matrix import BicolorMatrix8x8
 from status_led import StatusLed
 from traffic_control import (
     GREEN,
@@ -14,22 +13,22 @@ from traffic_control import (
     validate_phases,
 )
 from walk_button import WalkButton
-from walk_signal import DONT_WALK, PED_CLEAR, WALK, WalkSignal
+from walk_signal import BLANK, DONT_WALK, HAND, PED_CLEAR, PERSON, WALK, WalkSignal
 
 TIMES = {"primary_green_ms": 8000, "secondary_green_ms": 5000, "yellow_ms": 2000, "all_red_ms": 1000,
              "walk_ms": 7000, "ped_clear_ms": 10000}
 
 
-def make_controller(clock, i2c=None, matrix=True):
-    i2c = i2c or FakeI2C()
-    walk_signal = WalkSignal(BicolorMatrix8x8(i2c) if matrix else None, flash_ms=500)
+def make_controller(clock, display=True):
+    display = FakeDisplay() if display else None
+    walk_signal = WalkSignal(display, flash_ms=500)
     button = WalkButton(9)
     led = StatusLed("LED", ack_ms=1000, toggle_ms=100)
     control = TrafficControl(
         TrafficLight(6, 7, 8), TrafficLight(10, 11, 12), walk_signal,
         standard_cycle(**TIMES), 2000, walk_button=button, status_led=led,
     )
-    return control, button, led, i2c
+    return control, button, led, display
 
 
 def run(control, clock, ms, step=50):
@@ -98,6 +97,7 @@ def test_walk_signal_follows_phases(clock):
     run(control, clock, 11000)  # through primary green and yellow
     assert control.phase.name == "walk"
     assert control.walk_signal.state == WALK
+    assert control.walk_signal._display.frames[-1] == PERSON
     run(control, clock, 7000)
     assert control.walk_signal.state == PED_CLEAR
     run(control, clock, 10000)
@@ -132,15 +132,15 @@ def test_press_acknowledged_by_rapid_blink_then_steady(clock):
 
 
 def test_missing_display_faults_at_startup(clock):
-    control, *_ = make_controller(clock, matrix=False)
+    control, *_ = make_controller(clock, display=False)
     assert control.faulted
     assert "display" in control.fault_reason
 
 
 def test_display_error_mid_cycle_faults_with_traffic_red_flashing(clock):
-    control, button, _, i2c = make_controller(clock)
+    control, button, _, display = make_controller(clock)
     run(control, clock, 2000)
-    i2c.fail = True
+    display.fail = True
     button._pin.press()
     run(control, clock, 15000)  # reaches the walk slot, display write fails
     assert control.faulted
@@ -154,7 +154,7 @@ def test_display_error_mid_cycle_faults_with_traffic_red_flashing(clock):
 
 
 def test_ped_clearance_flashes_the_hand(clock):
-    control, button, _, i2c = make_controller(clock)
+    control, button, _, display = make_controller(clock)
     button._pin.press()
     run(control, clock, 18000)  # into ped clearance
     assert control.phase.name == "ped clearance"
@@ -162,8 +162,8 @@ def test_ped_clearance_flashes_the_hand(clock):
     for _ in range(40):
         clock.advance(50)
         control.tick()
-        frames.add(i2c.writes[-1][1])
-    assert len(frames) == 2  # hand and blank
+        frames.add(display.frames[-1])
+    assert frames == {HAND, BLANK}
 
 
 def test_bench_mode_runs_walks_without_a_display(clock, capsys):

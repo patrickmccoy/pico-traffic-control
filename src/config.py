@@ -14,17 +14,20 @@ GREEN2_LED = 12
 
 WALK_BUTTON = 9
 
-# Walk signal: Adafruit 8x8 bi-color matrix (HT16K33) on I2C0.
-# Power the backpack from 3V3(OUT), not 5 V: the Pico's pins aren't 5 V tolerant.
-I2C_ID = 0
-I2C_SDA = 4
-I2C_SCL = 5
+# Walk signal: SparkFun Micro OLED (64x48, SSD1306) on I2C1. 3.3 V only.
+# The board has no pull-ups of its own: add 4.7k from SDA and SCL to 3.3 V.
+# Don't use GP4 on this Pico: its output can't drive low after being driven high.
+I2C_ID = 1
+I2C_SDA = 2
+I2C_SCL = 3
 I2C_FREQ = 400000
-MATRIX_ADDRESS = 0x70
-MATRIX_BRIGHTNESS = 15  # 0..15
+OLED_WIDTH = 64
+OLED_HEIGHT = 48
+OLED_ADDRESS = 0x3D  # SparkFun default; 0x3C if the address jumper is changed
+OLED_RESET_PIN = 14  # GPIO wired to the board's RST pin, if any (older non-Qwiic boards)
 
-# BENCH TESTING ONLY. False runs without the matrix: walk signal changes are
-# printed to the console instead of shown. Set back to True once the matrix works.
+# BENCH TESTING ONLY. False runs without the walk display: walk signal changes
+# are printed to the console instead of shown. Keep True on the real setup.
 WALK_SIGNAL_ENABLED = True
 
 # Signal timing, in milliseconds.

@@ -4,11 +4,10 @@ import time
 from machine import I2C, Pin
 
 import config
-from ht16k33_matrix import BicolorMatrix8x8
 from status_led import StatusLed
 from traffic_control import TrafficControl, TrafficLight, standard_cycle
 from walk_button import WalkButton
-from walk_signal import WalkSignal
+from walk_signal import OledWalkDisplay, WalkSignal
 
 
 def start_wifi():
@@ -24,14 +23,24 @@ def start_wifi():
     return wifi.connect(secrets.WIFI_SSID, secrets.WIFI_PASSWORD, config.WIFI_TIMEOUT_S)
 
 
-def open_matrix():
+def open_walk_display():
     """Returns the walk signal display, or None if it isn't answering on I2C."""
+    if config.OLED_RESET_PIN is not None:
+        reset = Pin(config.OLED_RESET_PIN, Pin.OUT, value=1)
+        time.sleep_ms(1)
+        reset.off()
+        time.sleep_ms(10)
+        reset.on()
     i2c = I2C(config.I2C_ID, sda=Pin(config.I2C_SDA), scl=Pin(config.I2C_SCL), freq=config.I2C_FREQ)
     try:
-        return BicolorMatrix8x8(i2c, config.MATRIX_ADDRESS, config.MATRIX_BRIGHTNESS)
+        import ssd1306
+
+        oled = ssd1306.SSD1306_I2C(config.OLED_WIDTH, config.OLED_HEIGHT, i2c, addr=config.OLED_ADDRESS)
     except OSError as e:
-        print(f"walk signal display not found at {hex(config.MATRIX_ADDRESS)}: {e}")
+        found = [hex(a) for a in i2c.scan()]
+        print(f"walk signal display not found at {hex(config.OLED_ADDRESS)}: {e} (I2C scan: {found})")
         return None
+    return OledWalkDisplay(oled)
 
 
 def main():
@@ -41,7 +50,7 @@ def main():
     if config.WALK_SIGNAL_ENABLED:
         # With no display, WalkSignal raises on every update and the controller
         # goes straight to fault mode rather than run with an unknown walk signal.
-        walk_signal = WalkSignal(open_matrix(), config.PED_FLASH_MS)
+        walk_signal = WalkSignal(open_walk_display(), config.PED_FLASH_MS)
     else:
         print("*" * 60)
         print("* BENCH MODE: walk signal display disabled (config.py).")

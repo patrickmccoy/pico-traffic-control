@@ -9,12 +9,12 @@ src/                   Everything here is copied to the board's filesystem
   main.py              Application entry point (runs after boot.py)
   config.py            Pin assignments, signal timing and other settings
   traffic_control.py   Phase table, safety validation and the tick-driven controller
-  walk_signal.py       Walk / flashing hand / don't-walk images on the LED matrix
+  walk_signal.py       Walk / flashing hand / don't-walk icons on the OLED
   walk_button.py       Debounced, interrupt-driven walk button
   status_led.py        Onboard LED: steady while running, rapid blink to acknowledge a walk press
   secrets.example.py   Template for src/secrets.py (Wi-Fi credentials, git-ignored)
   lib/                 Modules importable on the board (on sys.path by default)
-    ht16k33_matrix.py  Driver for the Adafruit 8x8 bi-color matrix (HT16K33)
+    ssd1306.py         SSD1306 OLED driver, vendored from micropython-lib
     wifi.py            Wi-Fi connect helper
 tests/                 Host-side pytest tests (run on your computer, not the board)
   fakes/machine.py     Stand-in for MicroPython's machine module
@@ -30,10 +30,11 @@ firmware/              Downloaded .uf2 files (git-ignored)
 | Primary light red/yellow/green | GP6 / GP7 / GP8               | LED + resistor to GND                      |
 | Secondary light red/yellow/green | GP10 / GP11 / GP12          | LED + resistor to GND                      |
 | Walk button                   | GP9 and GND                    | Internal pull-up; pressed reads 0          |
-| Walk signal matrix SDA / SCL  | GP4 (pin 6) / GP5 (pin 7)      | Adafruit 8x8 bi-color, HT16K33, I2C `0x70` |
-| Walk signal matrix VCC / GND  | 3V3(OUT) (pin 36) / GND        | **3.3 V only**: the Pico's pins aren't 5 V tolerant |
+| Walk signal OLED SDA / SCL    | GP2 (pin 4) / GP3 (pin 5)      | SparkFun Micro OLED, 64x48 SSD1306, I2C1 at `0x3D`; 4.7 kΩ pull-ups to 3.3 V on both lines |
+| Walk signal OLED RST          | GP14 (pin 19)                  | Pulsed low at startup; the older Micro OLED won't answer without it |
+| Walk signal OLED 3V3 / GND    | 3V3(OUT) (pin 36) / GND        | **3.3 V only**                             |
 
-Pin numbers and timings live in `src/config.py`.
+Pin numbers and timings live in `src/config.py`. GP4 on the current Pico W is damaged (it can't drive low after being driven high), so don't use it.
 
 ## How it works
 
@@ -49,7 +50,7 @@ The bracketed walk slots are exclusive pedestrian intervals (all traffic red). T
 Safety rules are enforced twice:
 
 - **At startup**, the phase table is validated (with walk slots both run and skipped): no conflicting greens, green → yellow → red only, minimum yellow time, an all-red gap between directions and after a walk, walk only while all traffic is red, and walk always followed by the flashing hand.
-- **Every tick**, the light outputs are read back from the pins and compared with the walk signal state. Any conflict, a dark or mixed light, a mismatch with the current phase, or a walk signal display error latches the controller into fault mode: both red lights flash and the matrix shows a steady hand until the board is reset.
+- **Every tick**, the light outputs are read back from the pins and compared with the walk signal state. Any conflict, a dark or mixed light, a mismatch with the current phase, or a walk signal display error latches the controller into fault mode: both red lights flash and the walk display shows a steady hand until the board is reset.
 
 ## Prerequisites
 

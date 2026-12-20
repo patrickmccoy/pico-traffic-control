@@ -31,12 +31,36 @@ def clock(monkeypatch):
     return c
 
 
-class FakeI2C:
+class FakeDisplay:
+    """Records what WalkSignal draws; set fail to simulate an I2C error."""
+
     def __init__(self):
-        self.writes = []
+        self.frames = []
         self.fail = False
 
-    def writeto(self, address, data):
+    def draw(self, rows):
         if self.fail:
             raise OSError(5, "EIO")
-        self.writes.append((address, bytes(data)))
+        self.frames.append(tuple(rows))
+
+
+class FakeOled:
+    """Just the framebuf calls OledWalkDisplay uses."""
+
+    def __init__(self, width=64, height=48):
+        self.width = width
+        self.height = height
+        self.pixels = set()
+        self.shown = 0
+
+    def fill(self, c):
+        self.pixels = set() if c == 0 else {(x, y) for x in range(self.width) for y in range(self.height)}
+
+    def fill_rect(self, x, y, w, h, c):
+        for i in range(x, x + w):
+            for j in range(y, y + h):
+                assert 0 <= i < self.width and 0 <= j < self.height, "drew off-screen"
+                self.pixels.add((i, j))
+
+    def show(self):
+        self.shown += 1

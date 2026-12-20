@@ -1,48 +1,88 @@
-# walk_signal.py — pedestrian signal (hand / walking person) on the 8x8 matrix.
+# walk_signal.py — pedestrian signal (hand / walking person) on a small display.
 import time
 
-DONT_WALK = "dont_walk"  # steady red hand
-WALK = "walk"  # steady green walking person
-PED_CLEAR = "ped_clear"  # flashing red hand: finish crossing, don't start
+DONT_WALK = "dont_walk"  # steady hand
+WALK = "walk"  # steady walking person
+PED_CLEAR = "ped_clear"  # flashing hand: finish crossing, don't start
 
+# 16x16 icons: '#' lit, '.' dark.
 HAND = (
-    "..R.R.R.",
-    "..R.R.R.",
-    "..R.R.R.",
-    "R.RRRRR.",
-    ".RRRRRR.",
-    ".RRRRRR.",
-    "..RRRRR.",
-    "..RRRR..",
+    "................",
+    "........##......",
+    ".....##.##.##...",
+    ".....##.##.##...",
+    "..##.##.##.##...",
+    "..##.##.##.##...",
+    "..##.##.##.##...",
+    "..##.##.##.##...",
+    "..###########...",
+    "..###########.##",
+    "..#############.",
+    "..############..",
+    "..###########...",
+    "...#########....",
+    "....#######.....",
+    "....#######.....",
 )
 
 PERSON = (
-    "....GG..",
-    "....GG..",
-    "...GG...",
-    "..GGGG..",
-    ".G.GG.G.",
-    "...G.G..",
-    "..G...G.",
-    ".G.....G",
+    "................",
+    ".......##.......",
+    "......####......",
+    ".......##.......",
+    "......###.......",
+    ".....#####......",
+    "....##.###......",
+    "...##..###.#....",
+    "...#...#####....",
+    ".......###......",
+    "......#####.....",
+    ".....##...##....",
+    "....##.....##...",
+    "...##.......##..",
+    "..##.........#..",
+    "................",
 )
 
-BLANK = ("........",) * 8
+BLANK = ("." * 16,) * 16
+
+
+class OledWalkDisplay:
+    """Draws walk-signal icons on a framebuf-based display such as ssd1306.SSD1306_I2C,
+    scaled up and centred. On the 64x48 Micro OLED a 16x16 icon at scale 3 fills the height.
+    """
+
+    def __init__(self, oled, scale=3):
+        self._oled = oled
+        self._scale = scale
+
+    def draw(self, rows):
+        oled = self._oled
+        s = self._scale
+        x0 = (oled.width - len(rows[0]) * s) // 2
+        y0 = (oled.height - len(rows) * s) // 2
+        oled.fill(0)
+        for y, row in enumerate(rows):
+            for x, ch in enumerate(row):
+                if ch == "#":
+                    oled.fill_rect(x0 + x * s, y0 + y * s, s, s, 1)
+        oled.show()
 
 
 class WalkSignal:
-    """Shows a pedestrian state on the matrix. Call tick() often while flashing.
+    """Shows a pedestrian state on a display. Call tick() often while flashing.
 
-    show() and tick() raise OSError if the display can't be reached; the
-    controller treats that as a fault. Pass matrix=None when the display
-    wasn't found at startup, and every update raises.
+    display is anything with draw(rows), e.g. OledWalkDisplay. show() and tick()
+    raise OSError if the display can't be reached; the controller treats that
+    as a fault. Pass display=None when it wasn't found at startup, and every
+    update raises.
 
-    bench=True is for testing without the matrix: nothing is drawn and state
+    bench=True is for testing without the display: nothing is drawn and state
     changes are printed instead. Never use it on a real crossing.
     """
 
-    def __init__(self, matrix, flash_ms=500, bench=False):
-        self._matrix = matrix
+    def __init__(self, display, flash_ms=500, bench=False):
+        self._display = display
         self._flash_ms = flash_ms
         self.bench = bench
         self.state = None
@@ -70,7 +110,6 @@ class WalkSignal:
     def _draw(self, rows):
         if self.bench:
             return
-        if self._matrix is None:
+        if self._display is None:
             raise OSError("walk signal display not connected")
-        self._matrix.bitmap(rows)
-        self._matrix.show()
+        self._display.draw(rows)

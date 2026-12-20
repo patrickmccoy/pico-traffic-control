@@ -20,6 +20,7 @@ package = false
 [tool.ruff]
 target-version = "py310"
 src = ["src", "src/lib"]
+extend-exclude = ["src/lib/ssd1306.py"]  # vendored from micropython-lib; keep as upstream
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
