@@ -36,6 +36,9 @@ def open_walk_display():
         import ssd1306
 
         oled = ssd1306.SSD1306_I2C(config.OLED_WIDTH, config.OLED_HEIGHT, i2c, addr=config.OLED_ADDRESS)
+        if config.OLED_FLIP_180:
+            # The driver starts in its normal orientation; rotate(False) is the 180° flip.
+            oled.rotate(False)
     except OSError as e:
         found = [hex(a) for a in i2c.scan()]
         print(f"walk signal display not found at {hex(config.OLED_ADDRESS)}: {e} (I2C scan: {found})")

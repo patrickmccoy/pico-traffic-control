@@ -24,7 +24,8 @@ I2C_FREQ = 400000
 OLED_WIDTH = 64
 OLED_HEIGHT = 48
 OLED_ADDRESS = 0x3D  # SparkFun default; 0x3C if the address jumper is changed
-OLED_RESET_PIN = 14  # GPIO wired to the board's RST pin, if any (older non-Qwiic boards)
+OLED_RESET_PIN = 14  # wired to the OLED's RST; it must be pulsed low at startup or the OLED won't answer
+OLED_FLIP_180 = True  # turn the picture upside down to suit how the OLED is mounted
 
 # BENCH TESTING ONLY. False runs without the walk display: walk signal changes
 # are printed to the console instead of shown. Keep True on the real setup.
