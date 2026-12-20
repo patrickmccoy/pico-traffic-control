@@ -1,4 +1,7 @@
 # main.py — runs automatically after boot.py.
+import asyncio
+import gc
+import os
 import time
 
 from machine import I2C, Pin
@@ -10,17 +13,26 @@ from walk_button import WalkButton
 from walk_signal import OledWalkDisplay, WalkSignal
 
 
-def start_wifi():
+def make_wifi(log):
+    """Returns a WifiManager, or None if Wi-Fi is disabled."""
     if not config.WIFI_ENABLED:
         return None
     try:
         import secrets
     except ImportError:
-        print("wifi: no secrets.py on the board, skipping")
+        log("wifi: no secrets.py on the board; Wi-Fi and the status page are off")
         return None
-    import wifi
+    from wifi import WifiManager
 
-    return wifi.connect(secrets.WIFI_SSID, secrets.WIFI_PASSWORD, config.WIFI_TIMEOUT_S)
+    return WifiManager(
+        getattr(secrets, "WIFI_SSID", None),
+        getattr(secrets, "WIFI_PASSWORD", None),
+        config.AP_SSID,
+        getattr(secrets, "AP_PASSWORD", None),
+        hostname=config.HOSTNAME,
+        connect_timeout_ms=config.WIFI_CONNECT_TIMEOUT_MS,
+        log=log,
+    )
 
 
 def open_walk_display():
@@ -46,7 +58,7 @@ def open_walk_display():
     return OledWalkDisplay(oled)
 
 
-def main():
+def build_controller():
     status_led = StatusLed(config.STATUS_LED, config.ACK_BLINK_MS, config.ACK_TOGGLE_MS)
     main_light = TrafficLight(config.RED_LED, config.YELLOW_LED, config.GREEN_LED)
     secondary_light = TrafficLight(config.RED2_LED, config.YELLOW2_LED, config.GREEN2_LED)
@@ -69,7 +81,7 @@ def main():
         config.WALK_MS,
         config.PED_CLEAR_MS,
     )
-    control = TrafficControl(
+    return TrafficControl(
         main_light,
         secondary_light,
         walk_signal,
@@ -77,13 +89,50 @@ def main():
         config.MIN_YELLOW_MS,
         walk_button=walk_button,
         status_led=status_led,
+        tick_ms=config.TICK_MS,
     )
 
-    start_wifi()
-    print("pico-traffic-control running; Ctrl-C to stop")
+
+async def control_loop(control):
     while True:
-        control.tick()
-        time.sleep_ms(config.TICK_MS)
+        try:
+            control.tick()
+        except Exception as e:  # noqa: BLE001
+            # An unexpected error must not leave the lights frozen mid-phase.
+            control.fault("controller error: " + repr(e))
+        await asyncio.sleep_ms(config.TICK_MS)
 
 
-main()
+def status(control, wifi, server, since=None):
+    snap = control.snapshot(since)
+    snap["system"] = {
+        "firmware": os.uname().release,
+        "mem_free": gc.mem_free(),
+        "wifi": wifi.info() if wifi else {"mode": "disabled"},
+        "web_requests": server.requests if server else 0,
+        "web_errors": server.errors if server else 0,
+    }
+    return snap
+
+
+async def main():
+    control = build_controller()
+    asyncio.create_task(control_loop(control))
+    print("pico-traffic-control running; Ctrl-C to stop")
+
+    wifi = make_wifi(control.log)
+    if wifi is None:
+        while True:
+            await asyncio.sleep(3600)
+
+    from web_status import StatusServer
+
+    server = StatusServer(lambda since: status(control, wifi, server, since), config.WEB_PORT, log=control.log)
+    asyncio.create_task(wifi.run())
+    await server.start()
+    while True:
+        await asyncio.sleep(3600)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

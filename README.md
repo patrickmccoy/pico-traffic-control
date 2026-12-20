@@ -12,10 +12,12 @@ src/                   Everything here is copied to the board's filesystem
   walk_signal.py       Walk / flashing hand / don't-walk icons on the OLED
   walk_button.py       Debounced, interrupt-driven walk button
   status_led.py        Onboard LED: steady while running, rapid blink to acknowledge a walk press
-  secrets.example.py   Template for src/secrets.py (Wi-Fi credentials, git-ignored)
+  web_status.py        Read-only status web server (HTTP routing + asyncio server)
+  secrets.example.py   Template for src/secrets.py (Wi-Fi and access point passwords, git-ignored)
+  www/index.html       The status page
   lib/                 Modules importable on the board (on sys.path by default)
     ssd1306.py         SSD1306 OLED driver, vendored from micropython-lib
-    wifi.py            Wi-Fi connect helper
+    wifi.py            Wi-Fi: join a network, fall back to an access point, reconnect
 tests/                 Host-side pytest tests (run on your computer, not the board)
   fakes/machine.py     Stand-in for MicroPython's machine module
 scripts/
@@ -61,7 +63,7 @@ Safety rules are enforced twice:
 
 ```sh
 make setup                              # installs mpremote, MicroPython type stubs, ruff into .venv
-cp src/secrets.example.py src/secrets.py   # then add your Wi-Fi name and password
+cp src/secrets.example.py src/secrets.py   # then add your Wi-Fi name/password and an access point password
 ```
 
 ### Install MicroPython on the board (one time)
@@ -91,7 +93,20 @@ If more than one board is connected, pick one with `PORT`, e.g. `make deploy POR
 
 VS Code with Pylance picks up the MicroPython stubs from `.venv` (see `.vscode/`), so `machine`, `network`, `rp2` etc. autocomplete and type-check.
 
+## Status page
+
+The Pico W serves a read-only status page, the way a service tech checks a real signal cabinet. It shows each signal head (commanded vs. read back from the pins), the current phase and time remaining, the walk signal and pending walk calls, monitor/fault status, tick timing, the phase table, an event log, and system info (uptime, Wi-Fi, memory). It updates twice a second. Nothing on the page can change the signals.
+
+**Getting to it:**
+
+1. Fill in `src/secrets.py` (see Setup) and `make deploy`.
+2. The Pico joins `WIFI_SSID`. The console (`make repl`) and the event log show its IP: open `http://<that IP>/`. `http://traffic-cabinet.local/` may also work, depending on your network.
+3. If it can't join (wrong password, out of range) or loses the connection and can't get it back, it starts its own network instead: join **`traffic-cabinet`** with `AP_PASSWORD` and open **`http://192.168.4.1/`**. It stays in access-point mode until it is reset.
+
+`GET /api/status` returns the same data as JSON. Add `?since=<event_seq>` to get only newer events (the page does this so each poll stays small).
+
+The controller, Wi-Fi and web server run as separate asyncio tasks, so connecting or serving the page never stops the lights. The page's tick timing shows the controller's worst tick-to-tick gap; opening the page can cause one slightly late tick while the full snapshot is built.
+
 ## Roadmap
 
-- **Web status page, served by the Pico W.** A page on the local network that shows the live state of the system, the way a service tech checks a real signal cabinet: current phase and time remaining, each light's commanded and read-back state, walk signal state, pending walk requests, fault status and reason, and uptime. It should update live (e.g. polling a small JSON endpoint or a WebSocket) without slowing the controller's tick loop.
 - **Pedestrian countdown display.** A separate display that counts down the flashing-hand clearance interval.

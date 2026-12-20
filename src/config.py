@@ -48,6 +48,11 @@ ACK_TOGGLE_MS = 100
 # How often the controller loop runs.
 TICK_MS = 50
 
-# Set to False to skip connecting to Wi-Fi at startup.
-WIFI_ENABLED = False
-WIFI_TIMEOUT_S = 15
+# Wi-Fi and the read-only status page. Joins WIFI_SSID from secrets.py; if
+# that fails, runs its own access point (AP_SSID, password AP_PASSWORD from
+# secrets.py) at http://192.168.4.1 until reset.
+WIFI_ENABLED = True
+WIFI_CONNECT_TIMEOUT_MS = 15000
+AP_SSID = "traffic-cabinet"
+HOSTNAME = "traffic-cabinet"
+WEB_PORT = 80

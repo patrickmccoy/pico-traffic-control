@@ -34,7 +34,7 @@ check-device:
 	  fi; exit 1; }
 
 deploy: check-device
-	$(MPREMOTE) cp $(DEVICE_FILES) : + cp -r src/lib : + soft-reset
+	$(MPREMOTE) cp $(DEVICE_FILES) : + cp -r src/lib : + cp -r src/www : + soft-reset
 
 # src is mounted at /remote; put /remote/lib on the path so src/lib modules
 # win over any older copies deployed to the board's /lib.

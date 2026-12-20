@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Traffic cabinet status</title>
+<style>
+  :root {
+    --bg: #111418; --panel: #1b2027; --line: #2c333d; --text: #e6e9ee; --dim: #8a94a3;
+    --red: #ff4b4b; --yellow: #ffc83d; --green: #38d27a; --off: #2a2f36; --bad: #ff4b4b; --ok: #38d27a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 16px;
+           border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .badge { padding: 3px 10px; border-radius: 4px; font-weight: 700; letter-spacing: .05em; }
+  .badge.ok { background: var(--ok); color: #062; }
+  .badge.fault { background: var(--bad); color: #fff; animation: blink 1s steps(2) infinite; }
+  .badge.stale { background: #555; color: #fff; }
+  @keyframes blink { 50% { opacity: .35; } }
+  #updated { color: var(--dim); margin-left: auto; }
+  main { display: grid; gap: 12px; padding: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px; }
+  section h2 { margin: 0 0 10px; font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; }
+  section.wide { grid-column: 1 / -1; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { padding: 3px 6px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--dim); font-weight: normal; }
+  tr.current td { background: #26303c; font-weight: 700; }
+  tr.skipped td { color: var(--dim); }
+  .heads { display: flex; gap: 24px; justify-content: center; }
+  .head { text-align: center; }
+  .housing { background: #000; border-radius: 10px; padding: 8px; display: inline-flex; flex-direction: column; gap: 6px; }
+  .lamp { width: 34px; height: 34px; border-radius: 50%; background: var(--off); }
+  .lamp.on.R { background: var(--red); box-shadow: 0 0 14px var(--red); }
+  .lamp.on.Y { background: var(--yellow); box-shadow: 0 0 14px var(--yellow); }
+  .lamp.on.G { background: var(--green); box-shadow: 0 0 14px var(--green); }
+  .mismatch { color: var(--bad); font-weight: 700; }
+  .bar { height: 6px; background: var(--off); border-radius: 3px; overflow: hidden; margin-top: 6px; }
+  .bar > div { height: 100%; background: var(--yellow); }
+  .kv td:first-child { color: var(--dim); width: 45%; }
+  #events { max-height: 320px; overflow-y: auto; }
+  #events td:first-child { color: var(--dim); white-space: nowrap; width: 1%; }
+  .ev-fault { color: var(--bad); font-weight: 700; }
+  .ev-walk { color: var(--green); }
+  .ev-wifi, .ev-web { color: #7fb2ff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Traffic cabinet</h1>
+  <span id="badge" class="badge stale">CONNECTING</span>
+  <span id="updated">waiting for data…</span>
+</header>
+<main>
+  <section>
+    <h2>Signal heads</h2>
+    <div class="heads">
+      <div class="head" id="head-primary"></div>
+      <div class="head" id="head-secondary"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Controller</h2>
+    <table class="kv">
+      <tr><td>Phase</td><td id="phase-name">–</td></tr>
+      <tr><td>Elapsed / duration</td><td id="phase-time">–</td></tr>
+      <tr><td>Remaining</td><td id="phase-remaining">–</td></tr>
+    </table>
+    <div class="bar"><div id="phase-bar" style="width:0"></div></div>
+  </section>
+
+  <section>
+    <h2>Pedestrian</h2>
+    <table class="kv">
+      <tr><td>Walk signal</td><td id="walk-state">–</td></tr>
+      <tr><td>Walk call pending</td><td id="walk-pending">–</td></tr>
+      <tr><td>Last button press</td><td id="walk-last">–</td></tr>
+      <tr><td>Display</td><td id="walk-mode">–</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>Monitor</h2>
+    <table class="kv">
+      <tr><td>Status</td><td id="fault-status">–</td></tr>
+      <tr><td>Reason</td><td id="fault-reason">–</td></tr>
+      <tr><td>At</td><td id="fault-at">–</td></tr>
+      <tr><td>Tick target / last gap</td><td id="tick-gap">–</td></tr>
+      <tr><td>Worst gap / late ticks</td><td id="tick-worst">–</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>System</h2>
+    <table class="kv">
+      <tr><td>Uptime</td><td id="sys-uptime">–</td></tr>
+      <tr><td>Wi-Fi</td><td id="sys-wifi">–</td></tr>
+      <tr><td>IP / signal</td><td id="sys-ip">–</td></tr>
+      <tr><td>Free memory</td><td id="sys-mem">–</td></tr>
+      <tr><td>Firmware</td><td id="sys-fw">–</td></tr>
+      <tr><td>Web requests / errors</td><td id="sys-web">–</td></tr>
+    </table>
+  </section>
+
+  <section class="wide">
+    <h2>Phase table</h2>
+    <table>
+      <thead><tr><th>#</th><th>Phase</th><th>Primary</th><th>Secondary</th><th>Walk</th><th>Duration</th><th></th></tr></thead>
+      <tbody id="phases"></tbody>
+    </table>
+  </section>
+
+  <section class="wide">
+    <h2>Event log (newest first)</h2>
+    <div id="events"><table><tbody id="event-rows"></tbody></table></div>
+  </section>
+</main>
+
+<script>
+const POLL_MS = 500, TIMEOUT_MS = 2000, MAX_EVENTS = 100;
+// The first request gets everything; later ones pass ?since= so the Pico only
+// sends new events and skips the unchanging phase table.
+let phases = null, events = [], lastSeq = null;
+const ASPECT = { R: "red", Y: "yellow", G: "green", "-": "dark", "?": "mixed" };
+const WALK = { dont_walk: "don't walk (steady hand)", walk: "WALK", ped_clear: "clearance (flashing hand)" };
+const $ = (id) => document.getElementById(id);
+
+function clock(ms) {
+  if (ms == null) return "–";
+  let s = Math.floor(ms / 1000);
+  const d = Math.floor(s / 86400); s %= 86400;
+  const t = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((n) => String(n).padStart(2, "0")).join(":");
+  return (d ? d + "d " : "") + t;
+}
+const secs = (ms) => (ms / 1000).toFixed(1) + " s";
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function head(label, light) {
+  const lamps = ["R", "Y", "G"].map((a) => `<div class="lamp ${a} ${light.actual === a ? "on" : ""}"></div>`).join("");
+  const ok = light.actual === light.commanded;
+  return `<div class="housing">${lamps}</div>
+    <div>${label}</div>
+    <div class="${ok ? "" : "mismatch"}">${ok ? ASPECT[light.actual] : "cmd " + ASPECT[light.commanded] + " / pins " + ASPECT[light.actual]}</div>`;
+}
+
+function evClass(msg) {
+  if (msg.startsWith("FAULT")) return "ev-fault";
+  if (msg.startsWith("walk")) return "ev-walk";
+  if (msg.startsWith("wifi") || msg.startsWith("web")) return "ev-wifi";
+  return "";
+}
+
+function render(s) {
+  const f = s.fault;
+  $("badge").className = "badge " + (f.active ? "fault" : "ok");
+  $("badge").textContent = f.active ? "FAULT — FLASHING RED" : "NORMAL";
+  $("updated").textContent = "updated " + new Date().toLocaleTimeString();
+
+  $("head-primary").innerHTML = head("Primary", s.lights.primary);
+  $("head-secondary").innerHTML = head("Secondary", s.lights.secondary);
+
+  const p = s.phase;
+  $("phase-name").textContent = f.active ? "(halted by fault)" : `${p.index}: ${p.name}`;
+  $("phase-time").textContent = `${secs(p.elapsed_ms)} / ${secs(p.duration_ms)}`;
+  $("phase-remaining").textContent = f.active ? "–" : secs(p.remaining_ms);
+  $("phase-bar").style.width = f.active ? "0" : Math.min(100, (100 * p.elapsed_ms) / p.duration_ms) + "%";
+
+  const w = s.walk;
+  const walkOk = w.state === w.commanded || f.active;
+  $("walk-state").innerHTML = `<span class="${walkOk ? "" : "mismatch"}">${esc(WALK[w.state] || w.state)}</span>`;
+  $("walk-pending").textContent = w.pending ? "yes — served at next walk slot" : "no";
+  $("walk-last").textContent = w.last_press_ms == null ? "never" : "T+" + clock(w.last_press_ms) + " (" + clock(s.uptime_ms - w.last_press_ms) + " ago)";
+  $("walk-mode").innerHTML = w.bench_mode ? '<span class="mismatch">BENCH MODE (display disabled)</span>' : "OLED";
+
+  $("fault-status").innerHTML = f.active ? '<span class="mismatch">FAULT</span>' : "OK";
+  $("fault-reason").textContent = f.reason || "–";
+  $("fault-at").textContent = f.at_ms == null ? "–" : "T+" + clock(f.at_ms);
+  const t = s.ticks;
+  $("tick-gap").textContent = `${t.target_ms} ms / ${t.last_gap_ms} ms`;
+  $("tick-worst").innerHTML = `<span class="${t.max_gap_ms > 4 * t.target_ms ? "mismatch" : ""}">${t.max_gap_ms} ms</span> / ${t.late} of ${t.count}`;
+
+  const sys = s.system, wifi = sys.wifi;
+  $("sys-uptime").textContent = clock(s.uptime_ms);
+  $("sys-wifi").textContent = wifi.mode + (wifi.ssid ? " — " + wifi.ssid : "");
+  $("sys-ip").textContent = (wifi.ip || "–") + (wifi.rssi != null ? ` / ${wifi.rssi} dBm` : "");
+  $("sys-mem").textContent = Math.round(sys.mem_free / 1024) + " KB";
+  $("sys-fw").textContent = "MicroPython " + sys.firmware;
+  $("sys-web").textContent = `${sys.web_requests} / ${sys.web_errors}`;
+
+  if (s.phases) phases = s.phases;
+  if (lastSeq !== null && s.event_seq < lastSeq) {
+    // The controller restarted: drop what we have and fetch everything next poll.
+    events = []; phases = null; lastSeq = null;
+  } else {
+    events = events.concat(s.events).slice(-MAX_EVENTS);
+    lastSeq = s.event_seq;
+  }
+
+  $("phases").innerHTML = (phases || []).map((ph, i) => {
+    const cls = i === p.index && !f.active ? "current" : "";
+    return `<tr class="${cls}"><td>${i}</td><td>${esc(ph.name)}</td><td>${ASPECT[ph.primary]}</td>
+      <td>${ASPECT[ph.secondary]}</td><td>${esc(WALK[ph.ped] || ph.ped)}</td><td>${secs(ph.duration_ms)}</td>
+      <td>${ph.on_demand ? "on demand" : ""}</td></tr>`;
+  }).join("");
+
+  $("event-rows").innerHTML = events.slice().reverse().map((e) =>
+    `<tr><td>T+${clock(e.t_ms)}</td><td class="${evClass(e.msg)}">${esc(e.msg)}</td></tr>`).join("");
+}
+
+async function poll() {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  try {
+    const url = lastSeq === null || phases === null ? "/api/status" : "/api/status?since=" + lastSeq;
+    const r = await fetch(url, { signal: ctrl.signal, cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    render(await r.json());
+  } catch (e) {
+    $("badge").className = "badge stale";
+    $("badge").textContent = "NO CONNECTION";
+    $("updated").textContent = "last error: " + e.message;
+  } finally {
+    clearTimeout(timer);
+    setTimeout(poll, POLL_MS);
+  }
+}
+poll();
+</script>
+</body>
+</html>

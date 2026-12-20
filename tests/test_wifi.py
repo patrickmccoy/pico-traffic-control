@@ -1,0 +1,96 @@
+import asyncio
+
+import network
+import pytest
+
+from wifi import ACCESS_POINT, OFF, STATION, WifiManager
+
+
+@pytest.fixture(autouse=True)
+def fresh_network():
+    network.reset()
+    yield
+    network.reset()
+
+
+def manager(ssid="home", ap_password="cabinet-pass", log=None):
+    return WifiManager(
+        ssid, "pw", "traffic-cabinet", ap_password, hostname="traffic-cabinet",
+        connect_timeout_ms=40, check_ms=5, poll_ms=10, log=log or (lambda m: None),
+    )
+
+
+async def run_briefly(m, seconds=0.1):
+    task = asyncio.ensure_future(m.run())
+    await asyncio.sleep(seconds)
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
+
+def test_joins_network():
+    m = manager()
+    asyncio.run(run_briefly(m))
+    assert m.mode == STATION
+    assert m.info() == {"mode": STATION, "ssid": "home", "ip": "10.0.0.42", "rssi": -60}
+    assert network.hostname() == "traffic-cabinet"
+
+
+def test_falls_back_to_access_point_when_join_fails():
+    network.join_succeeds = False
+    m = manager()
+    asyncio.run(run_briefly(m))
+    assert m.mode == ACCESS_POINT
+    ap = network.WLAN(network.AP_IF)
+    assert ap.is_active and ap.settings == {"ssid": "traffic-cabinet", "key": "cabinet-pass"}
+    assert m.info()["ip"] == "192.168.4.1"
+    assert not network.WLAN(network.STA_IF).is_active
+
+
+def test_no_ssid_goes_straight_to_access_point():
+    m = manager(ssid=None)
+    asyncio.run(run_briefly(m))
+    assert m.mode == ACCESS_POINT
+    assert network.WLAN(network.STA_IF).connect_calls == 0
+
+
+def test_lost_connection_rejoins():
+    m = manager()
+
+    async def scenario():
+        task = asyncio.ensure_future(m.run())
+        await asyncio.sleep(0.03)
+        network.WLAN(network.STA_IF).connected = False  # drop it; rejoin succeeds
+        await asyncio.sleep(0.05)
+        task.cancel()
+
+    asyncio.run(scenario())
+    assert m.mode == STATION
+    assert network.WLAN(network.STA_IF).connect_calls == 2
+
+
+def test_lost_connection_that_cannot_rejoin_falls_back_to_access_point():
+    m = manager()
+
+    async def scenario():
+        task = asyncio.ensure_future(m.run())
+        await asyncio.sleep(0.03)
+        network.join_succeeds = False
+        network.WLAN(network.STA_IF).connected = False
+        await asyncio.sleep(0.15)
+        task.cancel()
+
+    asyncio.run(scenario())
+    assert m.mode == ACCESS_POINT
+
+
+def test_short_access_point_password_leaves_wifi_off():
+    network.join_succeeds = False
+    logs = []
+    m = manager(ap_password="short", log=logs.append)
+    asyncio.run(run_briefly(m))
+    assert m.mode == OFF
+    assert not network.WLAN(network.AP_IF).is_active
+    assert any("AP_PASSWORD" in line for line in logs)
