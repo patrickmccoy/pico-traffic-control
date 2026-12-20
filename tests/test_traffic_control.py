@@ -180,3 +180,63 @@ def test_bench_mode_runs_walks_without_a_display(clock, capsys):
     out = capsys.readouterr().out
     assert "walk signal (bench mode): walk" in out
     assert "walk signal (bench mode): ped_clear" in out
+
+
+def test_snapshot_reports_state_and_is_json_serialisable(clock):
+    import json
+
+    control, button, *_ = make_controller(clock)
+    run(control, clock, 2000)
+    button._pin.press()
+    run(control, clock, 100)
+    snap = control.snapshot()
+    json.dumps(snap)
+    assert snap["phase"]["name"] == "primary green"
+    assert snap["lights"]["primary"] == {"commanded": GREEN, "actual": GREEN}
+    assert snap["lights"]["secondary"] == {"commanded": RED, "actual": RED}
+    assert snap["walk"]["pending"] is True
+    assert snap["walk"]["last_press_ms"] is not None
+    assert snap["fault"]["active"] is False
+    assert len(snap["phases"]) == 10
+    assert [e["msg"] for e in snap["events"]][-1] == "walk requested"
+    assert snap["uptime_ms"] == 2100
+
+
+def test_event_log_is_capped(clock):
+    control, *_ = make_controller(clock)
+    run(control, clock, 20 * 60 * 1000, step=500)
+    assert len(control.events) == control.MAX_EVENTS
+
+
+def test_late_ticks_are_counted(clock):
+    control, *_ = make_controller(clock)
+    run(control, clock, 1000)
+    clock.advance(400)
+    control.tick()
+    assert control.max_gap_ms == 400
+    assert control.late_ticks == 1
+
+
+def test_fault_is_logged_with_time(clock):
+    control, *_ = make_controller(clock)
+    run(control, clock, 3000)
+    control.primary.red.on()  # mixed output on the green light
+    control.tick()
+    snap = control.snapshot()
+    assert snap["fault"]["active"] and "bad output" in snap["fault"]["reason"]
+    assert snap["fault"]["at_ms"] == 3000
+    assert snap["events"][-1]["msg"].startswith("FAULT")
+
+
+def test_snapshot_since_returns_only_new_events_and_skips_phase_table(clock):
+    control, *_ = make_controller(clock)
+    run(control, clock, 2000)
+    first = control.snapshot()
+    seq = first["event_seq"]
+    assert first["phases"] is not None
+    run(control, clock, 8000)  # primary green -> primary yellow
+    later = control.snapshot(since=seq)
+    assert later["phases"] is None
+    assert [e["msg"] for e in later["events"]] == ["phase: primary yellow"]
+    assert all(e["seq"] > seq for e in later["events"])
+    assert control.snapshot(since=later["event_seq"])["events"] == []

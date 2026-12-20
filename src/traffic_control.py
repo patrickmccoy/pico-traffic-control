@@ -131,9 +131,18 @@ class TrafficControl:
     """Steps through a phase table. Call tick() often; it never blocks."""
 
     FAULT_FLASH_MS = 800
+    MAX_EVENTS = 100
 
     def __init__(
-        self, primary, secondary, walk_signal, phases, min_yellow_ms, walk_button=None, status_led=None
+        self,
+        primary,
+        secondary,
+        walk_signal,
+        phases,
+        min_yellow_ms,
+        walk_button=None,
+        status_led=None,
+        tick_ms=50,
     ):
         validate_phases(phases, min_yellow_ms)
         self.primary = primary
@@ -144,18 +153,46 @@ class TrafficControl:
         self.status_led = status_led
         self.faulted = False
         self.fault_reason = None
+        self.fault_at_ms = None
         self.walk_pending = False
+        self.last_walk_press_ms = None
+        # Event log for the status page: (seq, uptime_ms, message), oldest first.
+        self.events = []
+        self._event_seq = 0
+        # Uptime is accumulated tick by tick, so it survives ticks_ms wrapping.
+        self._uptime_ms = 0
+        self._last_tick = time.ticks_ms()
+        # Tick timing: a tick is "late" if the gap since the last one is over twice the target.
+        self._tick_ms = tick_ms
+        self.tick_count = 0
+        self.last_gap_ms = 0
+        self.max_gap_ms = 0
+        self.late_ticks = 0
         self._index = 0
-        self._phase_start = time.ticks_ms()
+        self._phase_start = self._last_tick
         self._last_flash = self._phase_start
+        self.log("controller started")
         self._enter(0, self._phase_start)
 
     @property
     def phase(self):
         return self.phases[self._index]
 
+    @property
+    def uptime_ms(self):
+        return self._uptime_ms + time.ticks_diff(time.ticks_ms(), self._last_tick)
+
+    def log(self, message):
+        """Print a message and keep it in the event log."""
+        print(message)
+        self._event_seq += 1
+        self.events.append((self._event_seq, self.uptime_ms, message))
+        if len(self.events) > self.MAX_EVENTS:
+            self.events.pop(0)
+
     def tick(self):
         now = time.ticks_ms()
+        self._record_tick(now)
         if self.status_led is not None:
             self.status_led.tick(now)
         if self.faulted:
@@ -177,13 +214,24 @@ class TrafficControl:
 
         self._check_outputs()
 
+    def _record_tick(self, now):
+        gap = time.ticks_diff(now, self._last_tick)
+        self._last_tick = now
+        self._uptime_ms += gap
+        self.tick_count += 1
+        self.last_gap_ms = gap
+        self.max_gap_ms = max(self.max_gap_ms, gap)
+        if gap > 2 * self._tick_ms:
+            self.late_ticks += 1
+
     def _poll_walk_button(self, now):
         if self.walk_button is None or not self.walk_button.take_request():
             return
         if self.phase.ped == WALK:
             return  # already walking; nothing to request
         self.walk_pending = True
-        print("walk requested")
+        self.last_walk_press_ms = self.uptime_ms
+        self.log("walk requested")
         if self.status_led is not None:
             self.status_led.acknowledge(now)
 
@@ -204,7 +252,7 @@ class TrafficControl:
         self._index = index
         self._phase_start = now
         phase = self.phases[index]
-        print("phase:", phase.name)
+        self.log("phase: " + phase.name)
         # Stop pedestrians before releasing traffic, and stop traffic before
         # releasing pedestrians, so the two are never both released.
         if phase.ped == DONT_WALK and not self._show_ped(phase.ped, now):
@@ -249,9 +297,10 @@ class TrafficControl:
         """Latch into flashing red with a steady don't-walk hand. Only a reset clears it."""
         if self.faulted:
             return
-        print("FAULT:", reason)
         self.faulted = True
         self.fault_reason = reason
+        self.fault_at_ms = self.uptime_ms
+        self.log("FAULT: " + reason)
         self.walk_pending = False
         self.primary.all_off()
         self.secondary.all_off()
@@ -260,6 +309,65 @@ class TrafficControl:
         except OSError:
             pass  # display is unreachable; nothing more we can do with it
         self._last_flash = time.ticks_ms()
+
+    def snapshot(self, since=None):
+        """The controller's state as plain data, for the status page.
+
+        With since (an event sequence number), only newer events are included
+        and the unchanging phase table is left out, which keeps polling cheap.
+        """
+        phase = self.phase
+        elapsed = time.ticks_diff(time.ticks_ms(), self._phase_start)
+        return {
+            "uptime_ms": self.uptime_ms,
+            "phase": {
+                "index": self._index,
+                "name": phase.name,
+                "elapsed_ms": elapsed,
+                "duration_ms": phase.duration_ms,
+                "remaining_ms": max(0, phase.duration_ms - elapsed),
+            },
+            "phases": None
+            if since is not None
+            else [
+                {
+                    "name": p.name,
+                    "primary": p.primary,
+                    "secondary": p.secondary,
+                    "ped": p.ped,
+                    "duration_ms": p.duration_ms,
+                    "on_demand": p.on_demand,
+                }
+                for p in self.phases
+            ],
+            "lights": {
+                "primary": {"commanded": phase.primary, "actual": self.primary.aspect()},
+                "secondary": {"commanded": phase.secondary, "actual": self.secondary.aspect()},
+            },
+            "walk": {
+                "commanded": phase.ped,
+                "state": self.walk_signal.state,
+                "pending": self.walk_pending,
+                "last_press_ms": self.last_walk_press_ms,
+                "bench_mode": self.walk_signal.bench,
+            },
+            "fault": {
+                "active": self.faulted,
+                "reason": self.fault_reason,
+                "at_ms": self.fault_at_ms,
+            },
+            "ticks": {
+                "target_ms": self._tick_ms,
+                "count": self.tick_count,
+                "last_gap_ms": self.last_gap_ms,
+                "max_gap_ms": self.max_gap_ms,
+                "late": self.late_ticks,
+            },
+            "event_seq": self._event_seq,
+            "events": [
+                {"seq": n, "t_ms": t, "msg": m} for n, t, m in self.events if since is None or n > since
+            ],
+        }
 
     def _flash_fault(self, now):
         if time.ticks_diff(now, self._last_flash) >= self.FAULT_FLASH_MS:
