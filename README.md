@@ -25,6 +25,7 @@ tests/                 Host-side pytest tests (run on your computer, not the boa
 scripts/
   flash-firmware.sh    Downloads MicroPython for the Pico W and flashes it
   prep_image.py        Shrinks and strips metadata from images for docs/images
+  capture_status.py    Screenshots the live status page for the docs, Wi-Fi name and IP masked
 docs/                  Public docs: hardware build, status page tour, images
 firmware/              Downloaded .uf2 files (git-ignored)
 ```

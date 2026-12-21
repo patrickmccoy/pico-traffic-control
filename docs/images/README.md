@@ -18,9 +18,17 @@ The script:
 
 Metadata matters: phone photos carry GPS coordinates in their EXIF data, which would publish where the photo was taken. Size matters too: git keeps every version of every image forever, so keep images under about 300 KB. Use `.jpg` for photos and `.png` for screenshots.
 
+Status page screenshots come from the capture script, which masks your Wi-Fi name and IP and waits for the state you ask for:
+
+```
+uv run scripts/capture_status.py <pico-ip> docs/images/status-overview.png --when normal   # or walk, fault
+```
+
 Before committing, check each picture for anything personal: your Wi-Fi network name, IP addresses, or anything in the background of a photo.
 
 ## Planned images
+
+✓ marks the ones already added.
 
 | File                         | Shows                                          | Used in          |
 |------------------------------|------------------------------------------------|------------------|
@@ -29,8 +37,8 @@ Before committing, check each picture for anything personal: your Wi-Fi network 
 | `oled-walk.jpg`              | OLED showing the walking person                | hardware         |
 | `oled-countdown.jpg`         | OLED showing the flashing hand and countdown   | hardware         |
 | `oled-dont-walk.jpg`         | OLED showing the steady hand                   | hardware         |
-| `status-overview.png`        | The status page in normal operation            | status-page      |
-| `status-walk-countdown.png`  | The status page during a walk                  | status-page      |
-| `status-fault.png`           | The status page in fault mode                  | status-page      |
+| `status-overview.png` ✓      | The status page in normal operation            | status-page      |
+| `status-walk-countdown.png` ✓ | The status page during a walk                 | status-page      |
+| `status-fault.png` ✓         | The status page in fault mode                  | status-page      |
 
 To add one, replace its `<!-- ... -->` placeholder in the page with `![Description](images/name.jpg)`.

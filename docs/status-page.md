@@ -2,7 +2,7 @@
 
 The Pico W serves a read-only status page, the way a service tech checks a real signal cabinet. It updates twice a second, and nothing on it can change the signals.
 
-<!-- Screenshot: the whole page in normal operation (images/status-overview.png). -->
+![The status page in normal operation: both signal heads, the current phase with time remaining, pedestrian and monitor status, system info, the phase table and the event log](images/status-overview.png)
 
 ## Getting to it
 
@@ -21,7 +21,17 @@ The Pico W serves a read-only status page, the way a service tech checks a real 
 - **Phase table**: the full cycle, with the current phase highlighted and on-demand walk slots marked.
 - **Event log**: the last 100 events (phase changes, walk calls, Wi-Fi and faults).
 
-<!-- Screenshots: images/status-walk-countdown.png (a walk in progress), images/status-fault.png (fault mode). -->
+### During a walk
+
+All traffic is red and the flashing-hand clearance is counting down. The event log shows the button press that called the walk.
+
+![The status page during a walk: both heads red, the ped clearance phase highlighted, and the countdown at 9 seconds](images/status-walk-countdown.png)
+
+### In fault mode
+
+Unplugging the OLED's data wire made the walk display fail, which latched the controller into fault mode. The red lights flash (this shot caught them dark), the reason is shown under Monitor and in the event log, and the signal heads flag that the pins no longer match the phase. Only a reset clears a fault.
+
+![The status page in fault mode: a red FAULT badge, both heads dark mid-flash, and the walk signal display error as the reason](images/status-fault.png)
 
 ## The API
 
