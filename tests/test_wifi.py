@@ -122,11 +122,11 @@ def test_without_an_access_point_it_keeps_trying_to_join():
 
     async def scenario():
         task = asyncio.ensure_future(m.run())
-        await asyncio.sleep(0.15)
+        await asyncio.sleep(0.4)  # several 70 ms attempts, with room for a slow CI runner
         assert m.mode != STATION
         attempts = network.WLAN(network.STA_IF).connect_calls
         network.join_succeeds = True  # e.g. the router lets us back in
-        await asyncio.sleep(0.15)
+        await asyncio.sleep(0.4)
         task.cancel()
         return attempts
 
@@ -135,3 +135,59 @@ def test_without_an_access_point_it_keeps_trying_to_join():
     assert m.mode == STATION
     assert any("trying again" in line for line in logs)
     assert not network.WLAN(network.AP_IF).is_active
+
+
+def test_firmware_without_hostname_support_still_joins(monkeypatch):
+    def unsupported(name=None):
+        raise AttributeError("hostname")
+
+    monkeypatch.setattr(network, "hostname", unsupported)
+    m = manager()
+    asyncio.run(run_briefly(m))
+    assert m.mode == STATION
+
+
+def test_power_saving_that_cannot_be_changed_is_logged_not_fatal():
+    logs = []
+    m = manager(power_save=False, log=logs.append)
+
+    def refuse(**kwargs):
+        raise ValueError("pm")
+
+    network.WLAN(network.STA_IF).config = refuse
+    asyncio.run(run_briefly(m))
+    assert m.mode == STATION
+    assert any("could not turn off power saving" in line for line in logs)
+
+
+def test_info_survives_rssi_errors():
+    m = manager()
+    asyncio.run(run_briefly(m))
+
+    def no_rssi(param=None):
+        raise OSError("rssi")
+
+    network.WLAN(network.STA_IF).status = no_rssi
+    assert m.info() == {"mode": STATION, "ssid": "home", "ip": "10.0.0.42", "rssi": None}
+
+
+def test_info_before_wifi_starts():
+    assert manager().info() == {"mode": OFF, "ssid": "home", "ip": None, "rssi": None}
+
+
+def test_access_point_mode_is_permanent_until_reset():
+    network.join_succeeds = False
+    m = manager()
+
+    async def scenario():
+        task = asyncio.ensure_future(m.run())
+        await asyncio.sleep(0.1)
+        attempts = network.WLAN(network.STA_IF).connect_calls
+        network.join_succeeds = True
+        await asyncio.sleep(0.2)
+        task.cancel()
+        return attempts
+
+    attempts = asyncio.run(scenario())
+    assert m.mode == ACCESS_POINT
+    assert network.WLAN(network.STA_IF).connect_calls == attempts  # no more join attempts

@@ -160,3 +160,106 @@ def test_response_is_one_write():
     head, body = writer.writes[0].split(b"\r\n\r\n", 1)
     assert head.startswith(b"HTTP/1.0 200") and json.loads(body) == status()
     assert busy and busy[-1] is False  # never left marked busy
+
+
+class RecordingWriter:
+    def __init__(self, close_fails=False):
+        self.data = b""
+        self.writes = 0
+        self.closed = False
+        self._close_fails = close_fails
+
+    def write(self, b):
+        self.writes += 1
+        self.data += b
+
+    async def drain(self):
+        pass
+
+    def close(self):
+        self.closed = True
+        if self._close_fails:
+            raise OSError(104, "ECONNRESET")
+
+    async def wait_closed(self):
+        pass
+
+
+def serve(request, status_fn=status, **writer_args):
+    srv = StatusServer(status_fn, log=lambda m: None)
+    writer = RecordingWriter(**writer_args)
+    asyncio.run(srv._handle(ChunkReader(request, 64), writer))
+    return srv, writer
+
+
+def test_missing_page_file_is_a_404(monkeypatch):
+    monkeypatch.setattr(web_status, "PAGE_PATH", "/nonexistent/index.html")
+    srv, writer = serve(b"GET / HTTP/1.1\r\n\r\n")
+    assert writer.data.startswith(b"HTTP/1.0 404") and b"status page file missing" in writer.data
+    assert srv.errors == 0 and writer.closed
+
+
+def test_page_larger_than_one_chunk_arrives_whole(tmp_path, monkeypatch):
+    page = tmp_path / "index.html"
+    content = bytes(range(256)) * (3 * web_status.FILE_CHUNK // 256 + 7)  # not a multiple of the chunk
+    page.write_bytes(content)
+    monkeypatch.setattr(web_status, "PAGE_PATH", str(page))
+    _srv, writer = serve(b"GET / HTTP/1.1\r\n\r\n")
+    head, body = writer.data.split(b"\r\n\r\n", 1)
+    assert head.startswith(b"HTTP/1.0 200") and body == content
+    # The head goes out with the first chunk, not on its own.
+    assert writer.writes == -(-len(content) // web_status.FILE_CHUNK)
+
+
+@pytest.mark.parametrize("target", [b"/", b"/api/status"])
+def test_head_sends_headers_only(tmp_path, monkeypatch, target):
+    page = tmp_path / "index.html"
+    page.write_text("<html>cabinet</html>")
+    monkeypatch.setattr(web_status, "PAGE_PATH", str(page))
+    _srv, writer = serve(b"HEAD " + target + b" HTTP/1.1\r\n\r\n")
+    head, body = writer.data.split(b"\r\n\r\n", 1)
+    assert head.startswith(b"HTTP/1.0 200") and body == b""
+
+
+def test_responses_close_the_connection_and_are_not_cached():
+    _srv, writer = serve(b"GET /api/status HTTP/1.1\r\n\r\n")
+    head = writer.data.split(b"\r\n\r\n", 1)[0]
+    assert b"Connection: close" in head and b"Cache-Control: no-store" in head
+    assert b"Content-Length: " in head
+
+
+def test_idle_connection_times_out_quietly(monkeypatch):
+    """Browsers open spare connections and may never send on them."""
+    monkeypatch.setattr(web_status, "REQUEST_TIMEOUT_S", 0.05)
+    logs = []
+
+    class SilentReader:
+        async def read(self, _n):
+            await asyncio.sleep(10)
+
+    srv = StatusServer(status, log=logs.append)
+    writer = RecordingWriter()
+    asyncio.run(srv._handle(SilentReader(), writer))
+    assert srv.timeouts == 1 and srv.errors == 0 and logs == []
+    assert writer.closed and writer.data == b""
+
+
+def test_status_failure_is_an_error_but_the_connection_still_closes():
+    def broken(since=None):
+        raise RuntimeError("snapshot broke")
+
+    srv, writer = serve(b"GET /api/status HTTP/1.1\r\n\r\n", status_fn=broken)
+    assert srv.errors == 1 and writer.closed and writer.data == b""
+
+
+def test_client_vanishing_at_close_is_harmless():
+    srv, writer = serve(b"GET /api/status HTTP/1.1\r\n\r\n", close_fails=True)
+    assert srv.errors == 0 and writer.data.startswith(b"HTTP/1.0 200")
+
+
+def test_heap_is_collected_after_every_request(monkeypatch):
+    calls = []
+    monkeypatch.setattr(web_status, "heap_free", lambda: calls.append(1) or 123)
+    srv, _writer = serve(b"GET /api/status HTTP/1.1\r\n\r\n")
+    serve(b"garbage\r\n\r\n")
+    assert len(calls) >= 2 and srv.heap_free == 123

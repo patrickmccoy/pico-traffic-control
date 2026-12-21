@@ -1,5 +1,7 @@
 """Just enough of MicroPython's machine module to run the controller on a computer."""
 
+from typing import ClassVar
+
 
 class Pin:
     OUT = 1
@@ -7,9 +9,11 @@ class Pin:
     PULL_UP = 1
     IRQ_FALLING = 4
 
-    def __init__(self, pin, mode=OUT, pull=None):
+    def __init__(self, pin, mode=OUT, pull=None, value=None):
         self.id = pin
         self._value = 1 if (mode == Pin.IN and pull == Pin.PULL_UP) else 0
+        if value is not None:
+            self._value = 1 if value else 0
         self.handler = None
 
     def value(self, v=None):
@@ -39,8 +43,28 @@ class Pin:
 
 
 class I2C:
+    """An I2C bus. Devices at the addresses in I2C.devices acknowledge; writes
+    to any other address fail as on real hardware (OSError ENODEV)."""
+
+    devices: ClassVar[set] = set()  # set by tests: e.g. {0x3D} for the walk OLED
+
     def __init__(self, *args, **kwargs):
-        pass
+        self.writes = []
+
+    def scan(self):
+        return sorted(I2C.devices)
+
+    def writeto(self, addr, buf):
+        self._check(addr)
+        self.writes.append(bytes(buf))
+
+    def writevto(self, addr, bufs):
+        self._check(addr)
+        self.writes.append(b"".join(bytes(b) for b in bufs))
+
+    def _check(self, addr):
+        if addr not in I2C.devices:
+            raise OSError(19, "ENODEV")
 
 
 class _Memory:

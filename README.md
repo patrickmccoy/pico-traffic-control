@@ -1,4 +1,6 @@
 # pico-traffic-control
+[![CI](https://github.com/patrickmccoy/pico-traffic-control/actions/workflows/ci.yml/badge.svg)](https://github.com/patrickmccoy/pico-traffic-control/actions/workflows/ci.yml)
+
 Traffic signal controls on a Raspberry Pi Pico W board, written in MicroPython.
 
 **[Documentation](docs/README.md)**: the hardware build with photos, and a tour of the status page.
@@ -87,6 +89,9 @@ To use another release, set `MICROPYTHON_VERSION` and `FIRMWARE_DATE` to match a
 | `make wipe`   | Delete every file from the board                         |
 | `make lint`   | Lint `src/` and `tests/` with ruff                       |
 | `make test`   | Run the host-side tests (no board needed)                |
+| `make coverage` | Run the tests with a coverage report (fails under 98%) |
+| `make mpy-check` | Compile `src/` with MicroPython's own compiler, to catch code that only runs on CPython |
+| `make ci`     | Everything CI runs: lint, `mpy-check` and coverage       |
 
 If more than one board is connected, pick one with `PORT`, e.g. `make deploy PORT=/dev/cu.usbmodem1101` (list ports with `uv run mpremote connect list`).
 
@@ -110,3 +115,9 @@ Planned, roughly in priority order:
 3. **Time-of-day plans.** Get the time over Wi-Fi (NTP) and switch timing plans by schedule: longer greens at peak times, flashing operation late at night.
 4. **Web controls.** Place a walk call, force flash, or clear a fault from the status page. This ends the read-only design, so it needs a password.
 5. **Emergency vehicle preemption.** An input that safely ends the current phase (through yellow and all red) and holds one direction green until it is released.
+
+## Tests and CI
+
+The tests run on your computer, not the board. `tests/fakes/` stands in for MicroPython's `machine`, `network`, `framebuf` and `micropython` modules, and the fake clock wraps at 2³⁰ ms like the Pico's `ticks_ms()`, so timing code that would break after 12 days of uptime fails a test. They cover the phase-table safety rules, the runtime output monitor, fault latching, the startup flash, the watchdog, the walk button's debounce, the walk signal and countdown, Wi-Fi fallback and retries, the web server, and the wiring in `main.py`.
+
+GitHub Actions runs `make lint`, `make mpy-check` and `make coverage` on every push to `main` and every pull request (`.github/workflows/ci.yml`). Keep the `mpy-cross` version in `pyproject.toml` in step with the firmware version in `scripts/flash-firmware.sh`.

@@ -1,12 +1,16 @@
 import pytest
-from conftest import FakeOled
+from conftest import FakeDisplay, FakeOled
 
 from walk_signal import (
     BLANK,
     DIGIT_SEGMENTS,
+    DONT_WALK,
     HAND,
+    PED_CLEAR,
     PERSON,
+    WALK,
     OledWalkDisplay,
+    WalkSignal,
     segment_rects,
 )
 
@@ -86,3 +90,84 @@ def test_counts_over_99_are_capped():
 def test_eight_lights_every_segment():
     rects = segment_rects(DIGIT_SEGMENTS[8], 0, 0, 13, 40, 3)
     assert len(rects) == 7
+
+
+# --- WalkSignal --------------------------------------------------------------
+
+def test_unknown_state_is_refused(clock):
+    with pytest.raises(ValueError, match="unknown walk state"):
+        WalkSignal(FakeDisplay()).show("run")
+
+
+def test_missing_display_raises_so_the_controller_faults(clock):
+    with pytest.raises(OSError, match="not connected"):
+        WalkSignal(None).show(DONT_WALK)
+
+
+def test_states_draw_their_icons(clock):
+    display = FakeDisplay()
+    signal = WalkSignal(display)
+    signal.show(WALK)
+    signal.show(DONT_WALK)
+    assert display.frames == [PERSON, HAND]
+
+
+def test_hand_flashes_at_the_set_rate(clock):
+    display = FakeDisplay()
+    signal = WalkSignal(display, flash_ms=500)
+    signal.show(PED_CLEAR, clock.now)
+    for _ in range(40):  # 2 s
+        clock.advance(50)
+        signal.tick(clock.now)
+    assert display.frames == [HAND, BLANK, HAND, BLANK, HAND]
+
+
+@pytest.mark.parametrize("state", [WALK, DONT_WALK])
+def test_steady_states_never_redraw_on_tick(clock, state):
+    display = FakeDisplay()
+    signal = WalkSignal(display)
+    signal.show(state, clock.now)
+    for _ in range(100):
+        clock.advance(50)
+        signal.tick(clock.now)
+    assert len(display.frames) == 1
+
+
+def test_each_show_draws_the_icon_fully_lit(clock):
+    display = FakeDisplay()
+    signal = WalkSignal(display, flash_ms=500)
+    signal.show(PED_CLEAR, clock.now)
+    clock.advance(500)
+    signal.tick(clock.now)  # hand now dark
+    signal.show(PED_CLEAR, clock.now)
+    assert display.frames[-1] == HAND
+
+
+def test_countdown_needs_a_duration(clock):
+    display = FakeDisplay()
+    signal = WalkSignal(display, countdown=True)
+    signal.show(PED_CLEAR, clock.now)  # no duration given
+    assert signal.count is None and display.counts == [None]
+
+
+def test_countdown_is_rounded_up_and_reaches_one_not_zero(clock):
+    signal = WalkSignal(FakeDisplay(), countdown=True)
+    signal.show(PED_CLEAR, clock.now, duration_ms=2500)
+    seen = [signal.count]
+    for _ in range(49):
+        clock.advance(50)
+        signal.tick(clock.now)
+        seen.append(signal.count)
+    assert seen[0] == 3 and min(seen) == 1
+
+
+def test_bench_mode_draws_nothing_and_prints_changes(clock, capsys):
+    signal = WalkSignal(None, bench=True, countdown=True)
+    signal.show(WALK, clock.now)
+    signal.show(PED_CLEAR, clock.now, duration_ms=2000)
+    clock.advance(1000)
+    signal.tick(clock.now)
+    out = capsys.readouterr().out
+    assert "walk signal (bench mode): walk" in out
+    assert "walk signal (bench mode): ped_clear 2" in out
+    assert "countdown 1" in out

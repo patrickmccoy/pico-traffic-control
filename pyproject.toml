@@ -12,6 +12,8 @@ dev = [
     "micropython-rp2-rpi_pico_w-stubs",
     "ruff>=0.6",
     "pytest>=8",
+    "mpy-cross==1.29.0.post2",
+    "pytest-cov>=7.1.0",
 ]
 
 [tool.uv]
@@ -26,6 +28,18 @@ extend-exclude = ["src/lib/ssd1306.py"]  # vendored from micropython-lib; keep a
 testpaths = ["tests"]
 # tests/fakes provides a stand-in for MicroPython's machine module.
 pythonpath = ["src", "src/lib", "tests", "tests/fakes"]
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+# The vendored driver is upstream code (and its SPI half is unused); boot.py and
+# secrets.py are trivial and secrets.py only exists on a developer's machine.
+omit = ["src/lib/ssd1306.py", "src/boot.py", "src/secrets.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 98
 
 [tool.pyright]
 include = ["src"]

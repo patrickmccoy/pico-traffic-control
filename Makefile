@@ -3,7 +3,7 @@ PORT ?= auto
 MPREMOTE := uv run mpremote connect $(PORT)
 DEVICE_FILES := $(filter-out src/secrets.example.py,$(wildcard src/*.py))
 
-.PHONY: help setup flash deploy run repl ls reset wipe lint test check-device
+.PHONY: help setup flash deploy run repl ls reset wipe lint test coverage mpy-check ci check-device
 
 help:
 	@echo "setup   Install host tools (mpremote, stubs, ruff) with uv"
@@ -16,6 +16,9 @@ help:
 	@echo "wipe    Delete all files from the board's filesystem"
 	@echo "lint    Lint src/ and tests/ with ruff"
 	@echo "test    Run the host-side tests (no board needed)"
+	@echo "coverage  Run the tests with a coverage report"
+	@echo "mpy-check Compile src/ with MicroPython's own compiler (catches CPython-only code)"
+	@echo "ci      Everything CI runs: lint, mpy-check, coverage"
 
 setup:
 	uv sync
@@ -58,3 +61,16 @@ lint:
 
 test:
 	uv run pytest
+
+coverage:
+	uv run pytest --cov --cov-report=term-missing
+
+# The host tests run on CPython; this makes sure the board's MicroPython (same
+# version as the firmware) can compile every file we deploy.
+mpy-check:
+	@for f in $(DEVICE_FILES) $(wildcard src/lib/*.py); do \
+		uv run mpy-cross -march=armv6m -o /dev/null $$f || exit 1; \
+	done
+	@echo "mpy-cross: all files compile for MicroPython"
+
+ci: lint mpy-check coverage

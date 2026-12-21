@@ -460,16 +460,8 @@ class TrafficLight:
             return OFF
         return MIXED
 
-    def toggle_all(self):
-        self.red.toggle()
-        self.yellow.toggle()
-        self.green.toggle()
-
     def toggle_red(self):
         self.red.toggle()
-
-    def is_green_on(self):
-        return self.green.value() == 1
 
     def all_off(self):
         self.red.off()

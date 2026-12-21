@@ -2,24 +2,28 @@ import time
 
 import pytest
 
+TICKS_PERIOD = 1 << 30  # MicroPython's ticks_ms() wraps at 2**30 ms (about 12.4 days)
+
 
 class FakeClock:
-    """Stands in for MicroPython's time.ticks_* functions."""
+    """Stands in for MicroPython's time.ticks_* functions, wrap-around included,
+    so code that compares raw tick values instead of using ticks_diff fails."""
 
-    def __init__(self):
-        self.now = 0
+    def __init__(self, start=0):
+        self.now = start % TICKS_PERIOD
 
     def ticks_ms(self):
         return self.now
 
     def ticks_add(self, t, delta):
-        return t + delta
+        return (t + delta) % TICKS_PERIOD
 
     def ticks_diff(self, a, b):
-        return a - b
+        half = TICKS_PERIOD // 2
+        return (a - b + half) % TICKS_PERIOD - half
 
     def advance(self, ms):
-        self.now += ms
+        self.now = (self.now + ms) % TICKS_PERIOD
 
 
 @pytest.fixture

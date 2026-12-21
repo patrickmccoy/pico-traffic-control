@@ -1,5 +1,5 @@
 import pytest
-from conftest import FakeDisplay
+from conftest import TICKS_PERIOD, FakeDisplay
 
 from status_led import StatusLed
 from traffic_control import (
@@ -320,12 +320,16 @@ def test_walk_pressed_during_startup_is_served(clock):
     assert "walk" in run(control, clock, 5000 + 11500)
 
 
-def test_startup_flash_faults_if_anything_but_red_lights(clock):
+@pytest.mark.parametrize("which", ["primary", "secondary"])
+@pytest.mark.parametrize("lamps, shown", [((0, 0, 1), GREEN), ((0, 1, 0), YELLOW), ((1, 0, 1), "?")])
+def test_startup_flash_faults_if_anything_but_red_lights(clock, which, lamps, shown):
     control, *_ = make_controller(clock, startup_flash_ms=5000)
-    control.primary.green.on()
+    light = getattr(control, which)
+    for pin, on in zip((light.red, light.yellow, light.green), lamps, strict=True):
+        pin.value(on)
     clock.advance(50)
     control.tick()
-    assert control.faulted and "startup flash: primary showing" in control.fault_reason
+    assert control.faulted and control.fault_reason == f"startup flash: {which} showing {shown}"
 
 
 def test_snapshot_during_startup_flash(clock):
@@ -380,3 +384,196 @@ def test_failing_fault_hook_still_faults(clock):
     assert any("could not record fault" in m for _, _, m in control.events)
     run(control, clock, 2000)  # keeps flashing
     assert control.faulted
+
+
+
+# --- Startup validation: every safety rule in the phase table -------------------
+
+R0 = Phase("all red", RED, RED, 1000)
+PG = Phase("primary green", GREEN, RED, 8000)
+PY = Phase("primary yellow", YELLOW, RED, 2000)
+R1 = Phase("all red 2", RED, RED, 1000)
+SG = Phase("secondary green", RED, GREEN, 5000)
+SY = Phase("secondary yellow", RED, YELLOW, 2000)
+
+
+def test_minimal_two_way_table_is_valid():
+    validate_phases([R0, PG, PY, R1, SG, SY], 2000)
+
+
+@pytest.mark.parametrize("phases, message", [
+    ([], "phase table is empty"),
+    ([Phase("x", "B", RED, 1000)], "unknown aspect B"),
+    ([Phase("x", RED, RED, 1000, ped="run")], "unknown walk state run"),
+    ([Phase("x", GREEN, GREEN, 1000)], "both directions are released at once"),
+    ([R0, PG, Phase("short yellow", YELLOW, RED, 1999)], "yellow shorter than 2000 ms"),
+    ([Phase("x", RED, RED, 0)], "duration must be positive"),
+    # green must go through yellow, and red can't go straight to yellow
+    ([R0, PG, R1], "primary light cannot go G to R"),
+    ([R0, Phase("y", YELLOW, RED, 2000)], "primary light cannot go R to Y"),
+    ([R0, SG, R1], "secondary light cannot go G to R"),
+    # the table loops: the last phase must lead legally into the first
+    ([R0, PG, PY, R1, SG], "secondary green -> all red: secondary light cannot go G to R"),
+    # one direction stopping and the other starting need an all-red phase between
+    ([R0, PG, PY, SG, SY], "primary yellow -> secondary green: no all-red gap between directions"),
+])
+def test_validation_rejects_unsafe_tables(phases, message):
+    with pytest.raises(ValueError, match=message):
+        validate_phases(phases, 2000)
+
+
+def test_table_must_be_safe_with_walk_slots_skipped_too():
+    # Here the on-demand phase is the only all-red gap between the directions,
+    # so the table is unsafe whenever nobody presses the button.
+    gap = Phase("all red (on demand)", RED, RED, 1000, on_demand=True)
+    validate_phases([R0, PG, PY, gap, R1, SG, SY], 2000)  # an always-run gap as well: fine
+    with pytest.raises(ValueError, match="no all-red gap between directions"):
+        validate_phases([R0, PG, PY, gap, SG, SY], 2000)
+
+
+def test_controller_refuses_an_unsafe_table(clock):
+    with pytest.raises(ValueError):
+        TrafficControl(TrafficLight(6, 7, 8), TrafficLight(10, 11, 12), WalkSignal(FakeDisplay()),
+                       [R0, PG, R1], 2000)
+
+
+# --- The runtime monitor: pins read back every tick ------------------------------
+
+def into_primary_green(clock):
+    control, *_ = make_controller(clock)
+    run(control, clock, 2000)
+    assert control.phase.name == "primary green" and not control.faulted
+    return control
+
+
+def tick(control, clock):
+    clock.advance(50)
+    control.tick()
+
+
+@pytest.mark.parametrize("tamper, reason", [
+    (lambda c: c.primary.green.off(), "bad output: primary=- secondary=R"),  # a lamp went dark
+    (lambda c: c.primary.red.on(), "bad output: primary=? secondary=R"),  # two lamps lit
+    (lambda c: (c.secondary.red.off(), c.secondary.green.on()), "conflict: primary=G secondary=G"),
+    (lambda c: c.walk_signal.show(WALK), "conflict: walk signal walk with primary=G"),
+    (lambda c: (c.primary.green.off(), c.primary.yellow.on()), "outputs do not match phase primary green"),
+])
+def test_monitor_faults_on_bad_outputs(clock, tamper, reason):
+    control = into_primary_green(clock)
+    tamper(control)
+    tick(control, clock)
+    assert control.faulted
+    assert control.fault_reason.startswith(reason)
+
+
+def test_fault_mode_shows_only_flashing_red_and_the_hand(clock):
+    control = into_primary_green(clock)
+    control.fault("test")
+    reds = set()
+    for _ in range(40):
+        tick(control, clock)
+        for light in (control.primary, control.secondary):
+            assert light.yellow.value() == 0 and light.green.value() == 0
+        assert control.primary.red.value() == control.secondary.red.value()
+        reds.add(control.primary.red.value())
+    assert reds == {0, 1}
+    assert control.walk_signal.state == DONT_WALK
+
+
+def test_fault_is_latched(clock):
+    control = into_primary_green(clock)
+    control.fault("first")
+    control.fault("second")
+    assert control.fault_reason == "first"
+    assert sum("FAULT" in m for _, _, m in control.events) == 1
+    run(control, clock, 120_000)  # minutes later: still faulted, still in the same phase
+    assert control.faulted and control.phase.name == "primary green"
+
+
+def test_walk_presses_are_ignored_in_fault_mode(clock):
+    control, button, *_ = make_controller(clock)
+    control.fault("test")
+    button._pin.press()
+    run(control, clock, 1000)
+    assert not control.walk_pending
+    assert not any("walk requested" in m for _, _, m in control.events)
+
+
+def test_display_error_while_the_hand_flashes_faults(clock):
+    control, button, _, display = make_controller(clock)
+    button._pin.press()
+    run(control, clock, 18500)
+    assert control.phase.name == "ped clearance"
+    display.fail = True
+    run(control, clock, 1000)  # the next flash redraw fails
+    assert control.faulted and "walk signal display error" in control.fault_reason
+
+
+# --- Startup flash edge cases ---------------------------------------------------
+
+def test_missing_display_during_startup_flash_faults(clock):
+    control, *_ = make_controller(clock, display=False, startup_flash_ms=5000)
+    assert control.faulted and "display" in control.fault_reason
+
+
+def test_startup_flash_faults_if_the_walk_signal_changes(clock):
+    control, *_ = make_controller(clock, startup_flash_ms=5000)
+    control.walk_signal.show(WALK)
+    tick(control, clock)
+    assert control.faulted and control.fault_reason == "startup flash: walk signal walk"
+
+
+@pytest.mark.parametrize("setup, where", [
+    (lambda c: None, "startup flash"),
+    (lambda c: c.fault("test"), "fault flash"),
+])
+def test_late_ticks_name_the_flash_they_happened_in(clock, setup, where):
+    control, *_ = make_controller(clock, startup_flash_ms=5000)
+    setup(control)
+    clock.advance(800)
+    control.tick()
+    assert control.events[-1][2] == f"late tick: 800 ms in {where}"
+
+
+# --- ticks_ms() wraps every 2**30 ms (about 12.4 days) ---------------------------
+
+def phase_log(control):
+    return [(t, m) for _, t, m in control.events]
+
+
+def test_cycle_is_unaffected_by_the_tick_counter_wrapping(clock):
+    def run_from(start):
+        clock.now = start
+        control, button, _, _ = make_controller(clock, countdown=True, startup_flash_ms=5000)
+        run(control, clock, 2000)
+        button._pin.press()
+        run(control, clock, 60_000)
+        assert not control.faulted
+        return phase_log(control), control.uptime_ms
+
+    reference = run_from(0)
+    assert run_from(TICKS_PERIOD - 7000) == reference  # wraps during the first cycle
+
+
+def test_snapshot_times_are_right_across_the_wrap(clock):
+    clock.now = TICKS_PERIOD - 1000
+    control, *_ = make_controller(clock)
+    run(control, clock, 1500)  # 1 s all red, then 0.5 s into primary green
+    phase = control.snapshot()["phase"]
+    assert phase["name"] == "primary green" and phase["elapsed_ms"] == 500
+
+
+# --- TrafficLight ------------------------------------------------------------
+
+@pytest.mark.parametrize("aspect, lamps", [(RED, (1, 0, 0)), (YELLOW, (0, 1, 0)), (GREEN, (0, 0, 1))])
+def test_light_shows_exactly_one_lamp(aspect, lamps):
+    light = TrafficLight(6, 7, 8)
+    light.show(GREEN)
+    light.show(aspect)
+    assert (light.red.value(), light.yellow.value(), light.green.value()) == lamps
+    assert light.aspect() == aspect
+
+
+def test_light_refuses_an_unknown_aspect():
+    with pytest.raises(ValueError, match="unknown aspect"):
+        TrafficLight(6, 7, 8).show("B")

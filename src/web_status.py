@@ -113,6 +113,10 @@ class StatusServer:
         self._busy = busy or (lambda flag: None)
         self.requests = 0
         self.errors = 0
+        # Connections closed for sending no request in time. Browsers open
+        # spare connections ahead of need and often never use them, so these
+        # are normal and not counted as errors.
+        self.timeouts = 0
         self.heap_free = heap_free()  # as of the end of the last request
 
     async def start(self, host="0.0.0.0"):
@@ -137,6 +141,9 @@ class StatusServer:
                 writer.write(head if head_only else head + body)
                 self._busy(False)
                 await writer.drain()
+        except asyncio.TimeoutError:
+            self._busy(False)
+            self.timeouts += 1
         except Exception as e:  # noqa: BLE001 — never let a bad request reach the controller
             self._busy(False)
             self.errors += 1
