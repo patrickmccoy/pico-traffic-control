@@ -3,7 +3,7 @@ import asyncio
 import network
 import pytest
 
-from wifi import ACCESS_POINT, OFF, STATION, WifiManager
+from wifi import ACCESS_POINT, CONNECTING, OFF, STATION, WifiManager
 
 
 @pytest.fixture(autouse=True)
@@ -17,7 +17,7 @@ def manager(ssid="home", ap_password="cabinet-pass", log=None, power_save=True):
     return WifiManager(
         ssid, "pw", "traffic-cabinet", ap_password, hostname="traffic-cabinet",
         connect_timeout_ms=40, power_save=power_save, check_ms=5, poll_ms=10,
-        log=log or (lambda m: None),
+        retry_ms=30, log=log or (lambda m: None),
     )
 
 
@@ -37,6 +37,14 @@ def test_joins_network():
     assert m.mode == STATION
     assert m.info() == {"mode": STATION, "ssid": "home", "ip": "10.0.0.42", "rssi": -60}
     assert network.hostname() == "traffic-cabinet"
+
+
+def test_busy_marks_are_balanced():
+    m = manager()
+    marks = []
+    m.busy = marks.append
+    asyncio.run(run_briefly(m))
+    assert marks and marks.count(True) == marks.count(False) and marks[-1] is False
 
 
 def test_power_saving_left_alone_by_default():
@@ -97,11 +105,33 @@ def test_lost_connection_that_cannot_rejoin_falls_back_to_access_point():
     assert m.mode == ACCESS_POINT
 
 
-def test_short_access_point_password_leaves_wifi_off():
+def test_short_access_point_password_never_starts_the_access_point():
     network.join_succeeds = False
     logs = []
     m = manager(ap_password="short", log=logs.append)
     asyncio.run(run_briefly(m))
-    assert m.mode == OFF
+    assert m.mode in (OFF, CONNECTING)  # between join attempts
     assert not network.WLAN(network.AP_IF).is_active
     assert any("AP_PASSWORD" in line for line in logs)
+
+
+def test_without_an_access_point_it_keeps_trying_to_join():
+    network.join_succeeds = False
+    logs = []
+    m = manager(ap_password="short", log=logs.append)
+
+    async def scenario():
+        task = asyncio.ensure_future(m.run())
+        await asyncio.sleep(0.15)
+        assert m.mode != STATION
+        attempts = network.WLAN(network.STA_IF).connect_calls
+        network.join_succeeds = True  # e.g. the router lets us back in
+        await asyncio.sleep(0.15)
+        task.cancel()
+        return attempts
+
+    attempts = asyncio.run(scenario())
+    assert attempts >= 2
+    assert m.mode == STATION
+    assert any("trying again" in line for line in logs)
+    assert not network.WLAN(network.AP_IF).is_active

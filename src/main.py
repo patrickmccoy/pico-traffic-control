@@ -1,15 +1,17 @@
 # main.py — runs automatically after boot.py.
 import asyncio
+import json
 import os
 import time
 
 from machine import I2C, Pin
 
 import config
+import watchdog
 from status_led import StatusLed
-from traffic_control import TrafficControl, TrafficLight, standard_cycle
+from traffic_control import RED, TrafficControl, TrafficLight, standard_cycle
 from walk_button import WalkButton
-from walk_signal import OledWalkDisplay, WalkSignal
+from walk_signal import DONT_WALK, OledWalkDisplay, WalkSignal
 
 
 def make_wifi(log):
@@ -90,39 +92,117 @@ def build_controller():
         walk_button=walk_button,
         status_led=status_led,
         tick_ms=config.TICK_MS,
+        startup_flash_ms=config.STARTUP_FLASH_MS,
     )
 
 
-async def control_loop(control):
+async def control_loop(control, dog):
     while True:
+        watchdog.crumb(watchdog.TICK)
         try:
             control.tick()
         except Exception as e:  # noqa: BLE001
             # An unexpected error must not leave the lights frozen mid-phase.
             control.fault("controller error: " + repr(e))
+        if dog is not None:
+            # Fed even in fault mode: the watchdog guards against hangs, and
+            # the fault flash must keep running.
+            dog.feed(control.uptime_ms, None if control.starting else control._index)
+        watchdog.crumb(watchdog.IDLE)
         await asyncio.sleep_ms(config.TICK_MS)
+
+
+FAULT_FILE = "last_fault.json"
+
+
+def record_fault(reason, at_ms):
+    """Save a latched fault's reason to flash, so it is still known after the
+    reset that clears it."""
+    with open(FAULT_FILE, "w") as f:
+        json.dump({"reason": reason, "at_ms": at_ms}, f)
+
+
+def take_recorded_fault():
+    """The fault saved before the last reset, or None. Removes the record."""
+    try:
+        with open(FAULT_FILE) as f:
+            fault = json.load(f)
+        os.remove(FAULT_FILE)
+    except (OSError, ValueError):
+        return None
+    return fault
+
+
+def clock(ms):
+    s = ms // 1000
+    return f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}"
+
+
+def describe_reset(reset, phases):
+    """Add the phase name to a watchdog reset, and return a one-line summary."""
+    if reset["cause"] != "watchdog":
+        return f"last reset: {reset['cause']}"
+    index = reset["phase_index"]
+    if index is None:
+        where = "startup flash"
+    elif index < len(phases):
+        where = phases[index].name
+    else:
+        where = "unknown phase"
+    reset["phase"] = where
+    return (
+        f"last reset: WATCHDOG, controller hung at T+{clock(reset['uptime_ms'])} "
+        f"in {where}, during {reset['doing']}"
+    )
 
 
 FIRMWARE = os.uname().release
 
 
-def status(control, wifi, server, since=None):
+def status(control, wifi, server, boot, since=None):
     snap = control.snapshot(since)
+    watchdog.crumb(watchdog.WIFI)
+    wifi_info = wifi.info() if wifi else {"mode": "disabled"}
+    watchdog.crumb(watchdog.WEB)
     snap["system"] = {
         "firmware": FIRMWARE,
         # Free heap after the last request's collection: steady and cheap,
         # where gc.mem_free() here would scan the whole heap (about 6 ms).
         "mem_free": server.heap_free,
-        "wifi": wifi.info() if wifi else {"mode": "disabled"},
+        "wifi": wifi_info,
         "web_requests": server.requests,
         "web_errors": server.errors,
+        "watchdog_ms": config.WATCHDOG_TIMEOUT_MS if config.WATCHDOG_ENABLED else None,
+        "last_reset": boot["reset"],
+        "fault_before_reset": boot["fault"],
     }
     return snap
 
 
+def mark_busy(code):
+    """A busy(flag) callback that drops the given breadcrumb while busy."""
+    return lambda busy: watchdog.crumb(code if busy else watchdog.IDLE)
+
+
+# The running controller, for stop_safely() after Ctrl-C.
+_running = {}
+
+
 async def main():
+    # Read why we (re)started before arming the watchdog overwrites the record.
+    reset = watchdog.last_reset()
+    boot = {"reset": reset, "fault": take_recorded_fault()}
     control = build_controller()
-    asyncio.create_task(control_loop(control))
+    _running["control"] = control
+    control.on_fault = record_fault
+    control.log(describe_reset(reset, control.phases))
+    if boot["fault"]:
+        control.log("fault before reset: " + boot["fault"]["reason"])
+    dog = None
+    if config.WATCHDOG_ENABLED:
+        dog = watchdog.Watchdog(config.WATCHDOG_TIMEOUT_MS)
+        control.log(f"watchdog armed ({config.WATCHDOG_TIMEOUT_MS} ms)")
+    asyncio.create_task(control_loop(control, dog))
     print("pico-traffic-control running; Ctrl-C to stop")
 
     wifi = make_wifi(control.log)
@@ -132,12 +212,37 @@ async def main():
 
     from web_status import StatusServer
 
-    server = StatusServer(lambda since: status(control, wifi, server, since), config.WEB_PORT, log=control.log)
+    server = StatusServer(
+        lambda since: status(control, wifi, server, boot, since),
+        config.WEB_PORT,
+        log=control.log,
+        busy=mark_busy(watchdog.WEB),
+    )
+    wifi.busy = mark_busy(watchdog.WIFI)
     asyncio.create_task(wifi.run())
     await server.start()
     while True:
         await asyncio.sleep(3600)
 
 
+def stop_safely():
+    """After a deliberate stop (Ctrl-C, as mpremote sends): disarm the watchdog
+    so the REPL and deploys aren't cut short, and hold every signal on red with
+    the steady hand rather than leave them frozen mid-phase."""
+    watchdog.disarm()
+    control = _running.get("control")
+    if control is not None:
+        for light in (control.primary, control.secondary):
+            light.show(RED)
+        try:
+            control.walk_signal.show(DONT_WALK)
+        except OSError:
+            pass
+    print("stopped: watchdog off, all signals red. Reset the board to restart.")
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        stop_safely()

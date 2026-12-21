@@ -103,10 +103,14 @@ def response_head(code, content_type, length=None):
 
 
 class StatusServer:
-    def __init__(self, status_fn, port=80, log=print):
+    def __init__(self, status_fn, port=80, log=print, busy=None):
         self._status_fn = status_fn
         self._port = port
         self._log = log
+        # busy(True) / busy(False) around the synchronous work of a request
+        # (building and writing the response, collecting garbage); the watchdog
+        # uses it to record what the board was doing if it hangs.
+        self._busy = busy or (lambda flag: None)
         self.requests = 0
         self.errors = 0
         self.heap_free = heap_free()  # as of the end of the last request
@@ -121,6 +125,7 @@ class StatusServer:
         try:
             line = await asyncio.wait_for(read_request_line(reader), REQUEST_TIMEOUT_S)
             request = line.decode("utf-8", "replace")
+            self._busy(True)
             code, content_type, body = route(request, self._status_fn)
             head_only = request.startswith("HEAD ")
             if isinstance(body, str):
@@ -130,8 +135,10 @@ class StatusServer:
                 # a header segment that waits on the client's delayed ACK.
                 head = response_head(code, content_type, len(body))
                 writer.write(head if head_only else head + body)
+                self._busy(False)
                 await writer.drain()
         except Exception as e:  # noqa: BLE001 — never let a bad request reach the controller
+            self._busy(False)
             self.errors += 1
             self._log("web: request failed: " + repr(e))
         finally:
@@ -140,7 +147,9 @@ class StatusServer:
                 await writer.wait_closed()
             except Exception:  # noqa: BLE001, S110 — client already gone; nothing to do
                 pass
+            self._busy(True)
             self.heap_free = heap_free()
+            self._busy(False)
 
     async def _send_file(self, writer, code, content_type, path, head_only):
         try:

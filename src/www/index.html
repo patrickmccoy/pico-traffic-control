@@ -19,6 +19,7 @@
   .badge.ok { background: var(--ok); color: #062; }
   .badge.fault { background: var(--bad); color: #fff; animation: blink 1s steps(2) infinite; }
   .badge.stale { background: #555; color: #fff; }
+  .badge.starting { background: var(--yellow); color: #320; }
   @keyframes blink { 50% { opacity: .35; } }
   #updated { color: var(--dim); margin-left: auto; }
   main { display: grid; gap: 12px; padding: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
@@ -45,6 +46,7 @@
   #events td:first-child { color: var(--dim); white-space: nowrap; width: 1%; }
   .ev-fault { color: var(--bad); font-weight: 700; }
   .ev-walk { color: var(--green); }
+  .ev-warn { color: var(--yellow); }
   .ev-wifi, .ev-web { color: #7fb2ff; }
 </style>
 </head>
@@ -104,6 +106,9 @@
       <tr><td>Free memory (after GC)</td><td id="sys-mem">–</td></tr>
       <tr><td>Firmware</td><td id="sys-fw">–</td></tr>
       <tr><td>Web requests / errors</td><td id="sys-web">–</td></tr>
+      <tr><td>Watchdog</td><td id="sys-wdt">–</td></tr>
+      <tr><td>Last reset</td><td id="sys-reset">–</td></tr>
+      <tr><td>Fault before reset</td><td id="sys-prev-fault">–</td></tr>
     </table>
   </section>
 
@@ -146,14 +151,20 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 
 function head(label, light) {
   const lamps = ["R", "Y", "G"].map((a) => `<div class="lamp ${a} ${light.actual === a ? "on" : ""}"></div>`).join("");
-  const ok = light.actual === light.commanded;
+  // No commanded aspect means flashing red (startup flash or fault): red or dark is right.
+  const flashing = light.commanded == null;
+  const ok = flashing ? light.actual === "R" || light.actual === "-" : light.actual === light.commanded;
+  const text = flashing && ok ? "flashing red"
+    : ok ? ASPECT[light.actual]
+    : "cmd " + (flashing ? "flashing red" : ASPECT[light.commanded]) + " / pins " + ASPECT[light.actual];
   return `<div class="housing">${lamps}</div>
     <div>${label}</div>
-    <div class="${ok ? "" : "mismatch"}">${ok ? ASPECT[light.actual] : "cmd " + ASPECT[light.commanded] + " / pins " + ASPECT[light.actual]}</div>`;
+    <div class="${ok ? "" : "mismatch"}">${text}</div>`;
 }
 
 function evClass(msg) {
-  if (msg.startsWith("FAULT")) return "ev-fault";
+  if (msg.startsWith("FAULT") || msg.includes("WATCHDOG")) return "ev-fault";
+  if (msg.startsWith("late tick") || msg.startsWith("fault before reset") || msg.startsWith("startup")) return "ev-warn";
   if (msg.startsWith("walk")) return "ev-walk";
   if (msg.startsWith("wifi") || msg.startsWith("web")) return "ev-wifi";
   return "";
@@ -161,15 +172,15 @@ function evClass(msg) {
 
 function render(s) {
   const f = s.fault;
-  $("badge").className = "badge " + (f.active ? "fault" : "ok");
-  $("badge").textContent = f.active ? "FAULT — FLASHING RED" : "NORMAL";
+  $("badge").className = "badge " + (f.active ? "fault" : s.starting ? "starting" : "ok");
+  $("badge").textContent = f.active ? "FAULT — FLASHING RED" : s.starting ? "STARTUP FLASH" : "NORMAL";
   $("updated").textContent = "updated " + new Date().toLocaleTimeString();
 
   $("head-primary").innerHTML = head("Primary", s.lights.primary);
   $("head-secondary").innerHTML = head("Secondary", s.lights.secondary);
 
   const p = s.phase;
-  $("phase-name").textContent = f.active ? "(halted by fault)" : `${p.index}: ${p.name}`;
+  $("phase-name").textContent = f.active ? "(halted by fault)" : p.index == null ? p.name : `${p.index}: ${p.name}`;
   $("phase-time").textContent = `${secs(p.elapsed_ms)} / ${secs(p.duration_ms)}`;
   $("phase-remaining").textContent = f.active ? "–" : secs(p.remaining_ms);
   $("phase-bar").style.width = f.active ? "0" : Math.min(100, (100 * p.elapsed_ms) / p.duration_ms) + "%";
@@ -196,6 +207,12 @@ function render(s) {
   $("sys-mem").textContent = Math.round(sys.mem_free / 1024) + " KB";
   $("sys-fw").textContent = "MicroPython " + sys.firmware;
   $("sys-web").textContent = `${sys.web_requests} / ${sys.web_errors}`;
+  $("sys-wdt").textContent = sys.watchdog_ms == null ? "off" : `armed, ${secs(sys.watchdog_ms)}`;
+  const r = sys.last_reset;
+  $("sys-reset").innerHTML = r.cause !== "watchdog" ? esc(r.cause)
+    : `<span class="mismatch">watchdog: hung at T+${clock(r.uptime_ms)} in ${esc(r.phase)}, during ${esc(r.doing)}</span>`;
+  const pf = sys.fault_before_reset;
+  $("sys-prev-fault").textContent = pf ? `${pf.reason} (at T+${clock(pf.at_ms)})` : "none";
 
   if (s.phases) phases = s.phases;
   if (lastSeq !== null && s.event_seq < lastSeq) {

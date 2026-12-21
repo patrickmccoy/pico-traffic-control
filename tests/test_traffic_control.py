@@ -19,7 +19,7 @@ TIMES = {"primary_green_ms": 8000, "secondary_green_ms": 5000, "yellow_ms": 2000
              "walk_ms": 7000, "ped_clear_ms": 10000}
 
 
-def make_controller(clock, display=True, countdown=False):
+def make_controller(clock, display=True, countdown=False, startup_flash_ms=0):
     display = FakeDisplay() if display else None
     walk_signal = WalkSignal(display, flash_ms=500, countdown=countdown)
     button = WalkButton(9)
@@ -27,6 +27,7 @@ def make_controller(clock, display=True, countdown=False):
     control = TrafficControl(
         TrafficLight(6, 7, 8), TrafficLight(10, 11, 12), walk_signal,
         standard_cycle(**TIMES), 2000, walk_button=button, status_led=led,
+        startup_flash_ms=startup_flash_ms,
     )
     return control, button, led, display
 
@@ -283,3 +284,99 @@ def test_snapshot_since_returns_only_new_events_and_skips_phase_table(clock):
     assert [e["msg"] for e in later["events"]] == ["phase: primary yellow"]
     assert all(e["seq"] > seq for e in later["events"])
     assert control.snapshot(since=later["event_seq"])["events"] == []
+
+
+def test_startup_flashes_red_then_starts_the_cycle(clock):
+    control, *_ = make_controller(clock, startup_flash_ms=5000)
+    assert control.starting and control.walk_signal.state == DONT_WALK
+    reds, others = set(), set()
+    for _ in range(4900 // 50):
+        clock.advance(50)
+        control.tick()
+        for light in (control.primary, control.secondary):
+            reds.add(light.red.value())
+            others.add(light.yellow.value() or light.green.value())
+    assert reds == {0, 1} and others == {0}  # flashing red, nothing else
+    assert control.starting and not control.faulted
+    run(control, clock, 200)
+    assert not control.starting and control.phase.name == "all red"
+    assert run(control, clock, 1000) == ["primary green"]
+    assert not control.faulted
+
+
+def test_both_reds_flash_together(clock):
+    control, *_ = make_controller(clock, startup_flash_ms=5000)
+    for _ in range(60):
+        clock.advance(50)
+        control.tick()
+        assert control.primary.red.value() == control.secondary.red.value()
+
+
+def test_walk_pressed_during_startup_is_served(clock):
+    control, button, *_ = make_controller(clock, startup_flash_ms=5000)
+    button._pin.press()
+    run(control, clock, 1000)
+    assert control.walk_pending
+    assert "walk" in run(control, clock, 5000 + 11500)
+
+
+def test_startup_flash_faults_if_anything_but_red_lights(clock):
+    control, *_ = make_controller(clock, startup_flash_ms=5000)
+    control.primary.green.on()
+    clock.advance(50)
+    control.tick()
+    assert control.faulted and "startup flash: primary showing" in control.fault_reason
+
+
+def test_snapshot_during_startup_flash(clock):
+    control, *_ = make_controller(clock, startup_flash_ms=5000)
+    run(control, clock, 2000)
+    snap = control.snapshot()
+    assert snap["starting"] is True
+    assert snap["phase"] == {"index": None, "name": "startup flash", "elapsed_ms": 2000,
+                             "duration_ms": 5000, "remaining_ms": 3000}
+    assert snap["lights"]["primary"]["commanded"] is None
+    assert snap["walk"]["commanded"] == DONT_WALK
+
+
+def test_snapshot_in_fault_commands_flashing_red(clock):
+    control, *_ = make_controller(clock)
+    run(control, clock, 2000)  # primary green
+    control.fault("test")
+    snap = control.snapshot()
+    assert snap["lights"]["primary"]["commanded"] is None
+    assert snap["lights"]["secondary"]["commanded"] is None
+    assert snap["walk"]["commanded"] == DONT_WALK
+
+
+def test_long_gaps_between_ticks_are_logged(clock):
+    control, *_ = make_controller(clock)
+    run(control, clock, 2000)  # into primary green
+    clock.advance(21398)
+    control.tick()
+    assert any(m == "late tick: 21398 ms in primary green" for _, _, m in control.events)
+    run(control, clock, 1000)
+    assert sum("late tick" in m for _, _, m in control.events) == 1
+
+
+def test_fault_hook_records_the_fault(clock):
+    control, *_ = make_controller(clock)
+    recorded = []
+    control.on_fault = lambda reason, at: recorded.append((reason, at))
+    run(control, clock, 1000)
+    control.fault("display gone")
+    assert recorded == [("display gone", 1000)]
+
+
+def test_failing_fault_hook_still_faults(clock):
+    control, *_ = make_controller(clock)
+
+    def broken(reason, at):
+        raise OSError(28, "ENOSPC")
+
+    control.on_fault = broken
+    control.fault("display gone")
+    assert control.faulted
+    assert any("could not record fault" in m for _, _, m in control.events)
+    run(control, clock, 2000)  # keeps flashing
+    assert control.faulted

@@ -151,10 +151,12 @@ def test_response_is_one_write():
         async def wait_closed(self):
             pass
 
-    srv = StatusServer(status, log=lambda m: None)
+    busy = []
+    srv = StatusServer(status, log=lambda m: None, busy=busy.append)
     writer = Writer()
     reader = ChunkReader(b"GET /api/status HTTP/1.1\r\nHost: x\r\n\r\n", 7)
     asyncio.run(srv._handle(reader, writer))
     assert len(writer.writes) == 1
     head, body = writer.writes[0].split(b"\r\n\r\n", 1)
     assert head.startswith(b"HTTP/1.0 200") and json.loads(body) == status()
+    assert busy and busy[-1] is False  # never left marked busy

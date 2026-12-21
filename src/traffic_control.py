@@ -132,6 +132,7 @@ class TrafficControl:
 
     FAULT_FLASH_MS = 800
     MAX_EVENTS = 100
+    LATE_LOG_MS = 500  # gaps this long between ticks go in the event log
 
     def __init__(
         self,
@@ -143,6 +144,7 @@ class TrafficControl:
         walk_button=None,
         status_led=None,
         tick_ms=50,
+        startup_flash_ms=0,
     ):
         validate_phases(phases, min_yellow_ms)
         self.primary = primary
@@ -154,6 +156,7 @@ class TrafficControl:
         self.faulted = False
         self.fault_reason = None
         self.fault_at_ms = None
+        self.on_fault = None  # called with (reason, uptime_ms) when a fault latches
         self.walk_pending = False
         self.last_walk_press_ms = None
         # Event log for the status page: (seq, uptime_ms, message), oldest first.
@@ -172,7 +175,18 @@ class TrafficControl:
         self._phase_start = self._last_tick
         self._last_flash = self._phase_start
         self.log("controller started")
-        self._enter(0, self._phase_start)
+        # Like a real controller, flash red for a while after every power-up or
+        # reset before starting the cycle.
+        self._startup_flash_ms = startup_flash_ms
+        self.starting = startup_flash_ms > 0
+        if self.starting:
+            self.log(f"startup flash ({startup_flash_ms // 1000} s)")
+            self.primary.all_off()
+            self.secondary.all_off()
+            if self._show_ped(DONT_WALK, self._phase_start):
+                self._flash_reds(self._phase_start, force=True)
+        else:
+            self._enter(0, self._phase_start)
 
     @property
     def phase(self):
@@ -196,10 +210,14 @@ class TrafficControl:
         if self.status_led is not None:
             self.status_led.tick(now)
         if self.faulted:
-            self._flash_fault(now)
+            self._flash_reds(now)
             return
 
         self._poll_walk_button(now)
+
+        if self.starting:
+            self._startup_tick(now)
+            return
 
         if time.ticks_diff(now, self._phase_start) >= self.phase.duration_ms:
             self._enter(self._next_index(), now)
@@ -223,6 +241,32 @@ class TrafficControl:
         self.max_gap_ms = max(self.max_gap_ms, gap)
         if gap > 2 * self._tick_ms:
             self.late_ticks += 1
+        if gap >= self.LATE_LOG_MS:
+            self.log(f"late tick: {gap} ms in {self.state_name}")
+
+    @property
+    def state_name(self):
+        if self.faulted:
+            return "fault flash"
+        if self.starting:
+            return "startup flash"
+        return self.phase.name
+
+    def _startup_tick(self, now):
+        if time.ticks_diff(now, self._phase_start) >= self._startup_flash_ms:
+            self.starting = False
+            self.log("startup flash done")
+            self._enter(0, now)
+            return
+        self._flash_reds(now)
+        # Only red may light during the startup flash, with the hand steady.
+        for name, light in (("primary", self.primary), ("secondary", self.secondary)):
+            aspect = light.aspect()
+            if aspect not in (RED, OFF):
+                self.fault(f"startup flash: {name} showing {aspect}")
+                return
+        if self.walk_signal.state != DONT_WALK:
+            self.fault(f"startup flash: walk signal {self.walk_signal.state}")
 
     def _poll_walk_button(self, now):
         if self.walk_button is None or not self.walk_button.take_request():
@@ -301,6 +345,11 @@ class TrafficControl:
         self.fault_reason = reason
         self.fault_at_ms = self.uptime_ms
         self.log("FAULT: " + reason)
+        if self.on_fault is not None:
+            try:
+                self.on_fault(reason, self.fault_at_ms)
+            except Exception as e:  # noqa: BLE001 — recording a fault must never stop the fault flash
+                self.log(f"could not record fault: {e!r}")
         self.walk_pending = False
         self.primary.all_off()
         self.secondary.all_off()
@@ -318,14 +367,19 @@ class TrafficControl:
         """
         phase = self.phase
         elapsed = time.ticks_diff(time.ticks_ms(), self._phase_start)
+        duration = self._startup_flash_ms if self.starting else phase.duration_ms
+        # While flashing (startup or fault) no phase is in command: both heads
+        # flash red (commanded None) and the walk signal shows the steady hand.
+        flashing = self.starting or self.faulted
         return {
             "uptime_ms": self.uptime_ms,
+            "starting": self.starting,
             "phase": {
-                "index": self._index,
-                "name": phase.name,
+                "index": None if self.starting else self._index,
+                "name": "startup flash" if self.starting else phase.name,
                 "elapsed_ms": elapsed,
-                "duration_ms": phase.duration_ms,
-                "remaining_ms": max(0, phase.duration_ms - elapsed),
+                "duration_ms": duration,
+                "remaining_ms": max(0, duration - elapsed),
             },
             "phases": None
             if since is not None
@@ -341,11 +395,11 @@ class TrafficControl:
                 for p in self.phases
             ],
             "lights": {
-                "primary": {"commanded": phase.primary, "actual": self.primary.aspect()},
-                "secondary": {"commanded": phase.secondary, "actual": self.secondary.aspect()},
+                "primary": {"commanded": None if flashing else phase.primary, "actual": self.primary.aspect()},
+                "secondary": {"commanded": None if flashing else phase.secondary, "actual": self.secondary.aspect()},
             },
             "walk": {
-                "commanded": phase.ped,
+                "commanded": DONT_WALK if flashing else phase.ped,
                 "state": self.walk_signal.state,
                 "countdown": self.walk_signal.count,
                 "pending": self.walk_pending,
@@ -370,8 +424,8 @@ class TrafficControl:
             ],
         }
 
-    def _flash_fault(self, now):
-        if time.ticks_diff(now, self._last_flash) >= self.FAULT_FLASH_MS:
+    def _flash_reds(self, now, force=False):
+        if force or time.ticks_diff(now, self._last_flash) >= self.FAULT_FLASH_MS:
             self._last_flash = now
             self.primary.toggle_red()
             self.secondary.toggle_red()

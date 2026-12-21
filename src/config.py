@@ -50,6 +50,8 @@ ACK_TOGGLE_MS = 100
 
 # How often the controller loop runs.
 TICK_MS = 50
+# Flash red for this long after every power-up or reset before the cycle starts.
+STARTUP_FLASH_MS = 5000
 
 # Wi-Fi and the read-only status page. Joins WIFI_SSID from secrets.py; if
 # that fails, runs its own access point (AP_SSID, password AP_PASSWORD from
@@ -63,3 +65,10 @@ WIFI_POWER_SAVE = False
 AP_SSID = "traffic-cabinet"
 HOSTNAME = "traffic-cabinet"
 WEB_PORT = 80
+
+# Hardware watchdog: resets the board if the controller stops ticking for this
+# long (RP2040 maximum 8388 ms). After the reset, the board runs the startup
+# flash and the status page reports where it hung. Ctrl-C (and so mpremote)
+# turns it off until the next reset.
+WATCHDOG_ENABLED = True
+WATCHDOG_TIMEOUT_MS = 3000

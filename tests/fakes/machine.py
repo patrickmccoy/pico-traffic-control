@@ -41,3 +41,31 @@ class Pin:
 class I2C:
     def __init__(self, *args, **kwargs):
         pass
+
+
+class _Memory:
+    """machine.mem32: 32-bit registers that read 0 until written."""
+
+    def __init__(self):
+        self.regs = {}
+
+    def __getitem__(self, addr):
+        return self.regs.get(addr, 0)
+
+    def __setitem__(self, addr, value):
+        self.regs[addr] = value & 0xFFFFFFFF
+
+
+mem32 = _Memory()
+
+
+class WDT:
+    """Records feeds; the real one resets the board if they stop."""
+
+    def __init__(self, id=0, timeout=5000):
+        self.timeout = timeout
+        self.feeds = 0
+        mem32[0x40058000] = mem32[0x40058000] | (1 << 30)
+
+    def feed(self):
+        self.feeds += 1

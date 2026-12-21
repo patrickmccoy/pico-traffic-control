@@ -17,9 +17,9 @@ The Pico W serves a read-only status page, the way a service tech checks a real 
 - **Pedestrian**: the walk signal state, the countdown during the flashing hand, whether a walk call is pending, and when the button was last pressed.
 - **Monitor**: normal or fault, and the reason and time of any fault.
 - **Tick timing**: the controller's target tick, the last and worst tick-to-tick gaps, and how many ticks ran late.
-- **System**: uptime, Wi-Fi mode and signal strength, free memory, firmware version, and web request and error counts.
+- **System**: uptime, Wi-Fi mode and signal strength, free memory, firmware version, web request and error counts, the watchdog, why the board last reset, and the fault (if any) that was latched before that reset. After a watchdog reset, "Last reset" says when the controller hung, in which phase, and what the firmware was doing.
 - **Phase table**: the full cycle, with the current phase highlighted and on-demand walk slots marked.
-- **Event log**: the last 100 events (phase changes, walk calls, Wi-Fi and faults).
+- **Event log**: the last 100 events (phase changes, walk calls, Wi-Fi, faults, late ticks and the reason for the last reset).
 
 ### During a walk
 

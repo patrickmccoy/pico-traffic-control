@@ -15,6 +15,7 @@ src/                   Everything here is copied to the board's filesystem
   walk_button.py       Debounced, interrupt-driven walk button
   status_led.py        Onboard LED: steady while running, rapid blink to acknowledge a walk press
   web_status.py        Read-only status web server (HTTP routing + asyncio server)
+  watchdog.py          Hardware watchdog, and why the board last reset (survives the reset)
   secrets.example.py   Template for src/secrets.py (Wi-Fi and access point passwords, git-ignored)
   www/index.html       The status page
   lib/                 Modules importable on the board (on sys.path by default)
@@ -50,7 +51,10 @@ The walk OLED is laid out like a countdown signal head: the hand or walking pers
 Safety rules are enforced twice:
 
 - **At startup**, the phase table is validated (with walk slots both run and skipped): no conflicting greens, green → yellow → red only, minimum yellow time, an all-red gap between directions and after a walk, walk only while all traffic is red, and walk always followed by the flashing hand.
-- **Every tick**, the light outputs are read back from the pins and compared with the walk signal state. Any conflict, a dark or mixed light, a mismatch with the current phase, or a walk signal display error latches the controller into fault mode: both red lights flash and the walk display shows a steady hand until the board is reset.
+- **Every tick**, the light outputs are read back from the pins and compared with the walk signal state. Any conflict, a dark or mixed light, a mismatch with the current phase, or a walk signal display error latches the controller into fault mode: both red lights flash and the walk display shows a steady hand until the board is reset. The fault's reason is saved to flash, so after the reset the status page still shows what it was.
+- **The hardware watchdog** resets the board if the controller stops ticking for 3 seconds (a hang anywhere in the firmware), rather than leaving the lights frozen. Every boot starts with 5 seconds of flashing red before the cycle, as on a real controller. After a watchdog reset, the status page and event log say when the controller hung, in which phase, and what the firmware was doing at the time (controller tick, Wi-Fi driver, web request, or the asyncio scheduler/network stack). Late ticks of 500 ms or more go in the event log.
+
+**Stopping the app with Ctrl-C** (which `mpremote`, and so `make deploy`, `make run` and `make repl`, all do) turns the watchdog off and holds every signal on red, so the REPL and deploys aren't cut short. `make reset` (or a power cycle) starts it again.
 
 ## Prerequisites
 
@@ -101,9 +105,8 @@ See **[docs/status-page.md](docs/status-page.md)** for screenshots and what each
 
 Planned, roughly in priority order:
 
-1. **Hardware watchdog.** Use the RP2040 watchdog (`machine.WDT`) so a hung control loop resets the board instead of leaving the lights frozen. Record the last fault and reset reason in flash for the status page, and start every boot with a few seconds of flashing red before normal operation.
-2. **Vehicle detection (actuated control).** Buttons act as detectors on the secondary street. Its green is served only when a vehicle is waiting, and is extended while vehicles keep arriving (gap-out), up to a maximum (max-out).
-3. **Accessible pedestrian signal.** A piezo buzzer on a spare pin: a slow locator tone at the button and a rapid tick during WALK.
-4. **Time-of-day plans.** Get the time over Wi-Fi (NTP) and switch timing plans by schedule: longer greens at peak times, flashing operation late at night.
-5. **Web controls.** Place a walk call, force flash, or clear a fault from the status page. This ends the read-only design, so it needs a password.
-6. **Emergency vehicle preemption.** An input that safely ends the current phase (through yellow and all red) and holds one direction green until it is released.
+1. **Vehicle detection (actuated control).** Buttons act as detectors on the secondary street. Its green is served only when a vehicle is waiting, and is extended while vehicles keep arriving (gap-out), up to a maximum (max-out).
+2. **Accessible pedestrian signal.** A piezo buzzer on a spare pin: a slow locator tone at the button and a rapid tick during WALK.
+3. **Time-of-day plans.** Get the time over Wi-Fi (NTP) and switch timing plans by schedule: longer greens at peak times, flashing operation late at night.
+4. **Web controls.** Place a walk call, force flash, or clear a fault from the status page. This ends the read-only design, so it needs a password.
+5. **Emergency vehicle preemption.** An input that safely ends the current phase (through yellow and all red) and holds one direction green until it is released.
