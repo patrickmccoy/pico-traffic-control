@@ -1,6 +1,8 @@
 # pico-traffic-control
 Traffic signal controls on a Raspberry Pi Pico W board, written in MicroPython.
 
+**[Documentation](docs/README.md)**: the hardware build with photos, and a tour of the status page.
+
 ## Layout
 
 ```
@@ -22,21 +24,14 @@ tests/                 Host-side pytest tests (run on your computer, not the boa
   fakes/machine.py     Stand-in for MicroPython's machine module
 scripts/
   flash-firmware.sh    Downloads MicroPython for the Pico W and flashes it
+  prep_image.py        Shrinks and strips metadata from images for docs/images
+docs/                  Public docs: hardware build, status page tour, images
 firmware/              Downloaded .uf2 files (git-ignored)
 ```
 
 ## Hardware
 
-| Part                          | Pico W pin                     | Notes                                      |
-|-------------------------------|--------------------------------|--------------------------------------------|
-| Primary light red/yellow/green | GP6 / GP7 / GP8               | LED + resistor to GND                      |
-| Secondary light red/yellow/green | GP10 / GP11 / GP12          | LED + resistor to GND                      |
-| Walk button                   | GP9 and GND                    | Internal pull-up; pressed reads 0          |
-| Walk signal OLED SDA / SCL    | GP2 (pin 4) / GP3 (pin 5)      | SparkFun Micro OLED, 64x48 SSD1306, I2C1 at `0x3D`; 4.7 kΩ pull-ups to 3.3 V on both lines |
-| Walk signal OLED RST          | GP14 (pin 19)                  | Pulsed low at startup; the older Micro OLED won't answer without it |
-| Walk signal OLED 3V3 / GND    | 3V3(OUT) (pin 36) / GND        | **3.3 V only**                             |
-
-Pin numbers and timings live in `src/config.py`. GP4 on the current Pico W is damaged (it can't drive low after being driven high), so don't use it.
+A Pico W, six LEDs for two signal heads (GP6–8 and GP10–12), a walk button (GP9), and a SparkFun Micro OLED on I2C1 (GP2/GP3, reset on GP14) for the walk signal. See **[docs/hardware.md](docs/hardware.md)** for the full wiring table, photos and the OLED's quirks. Pin numbers and timings live in `src/config.py`. GP4 on the current Pico W is damaged, so don't use it.
 
 ## How it works
 
@@ -97,17 +92,9 @@ VS Code with Pylance picks up the MicroPython stubs from `.venv` (see `.vscode/`
 
 ## Status page
 
-The Pico W serves a read-only status page, the way a service tech checks a real signal cabinet. It shows each signal head (commanded vs. read back from the pins), the current phase and time remaining, the walk signal and pending walk calls, monitor/fault status, tick timing, the phase table, an event log, and system info (uptime, Wi-Fi, memory). It updates twice a second. Nothing on the page can change the signals.
+The Pico W serves a read-only status page, the way a service tech checks a real signal cabinet. Fill in `src/secrets.py` and `make deploy`, then open `http://<the Pico's IP>/` (shown in the event log and on the console). If it can't join your Wi-Fi, it starts its own network: join **`traffic-cabinet`** with `AP_PASSWORD` and open **`http://192.168.4.1/`**. `GET /api/status` returns the same data as JSON.
 
-**Getting to it:**
-
-1. Fill in `src/secrets.py` (see Setup) and `make deploy`.
-2. The Pico joins `WIFI_SSID`. The console (`make repl`) and the event log show its IP: open `http://<that IP>/`. `http://traffic-cabinet.local/` may also work, depending on your network.
-3. If it can't join (wrong password, out of range) or loses the connection and can't get it back, it starts its own network instead: join **`traffic-cabinet`** with `AP_PASSWORD` and open **`http://192.168.4.1/`**. It stays in access-point mode until it is reset.
-
-`GET /api/status` returns the same data as JSON. Add `?since=<event_seq>` to get only newer events (the page does this so each poll stays small).
-
-The controller, Wi-Fi and web server run as separate asyncio tasks, so connecting or serving the page never stops the lights. The page's tick timing shows the controller's worst tick-to-tick gap; opening the page can cause one slightly late tick while the full snapshot is built.
+See **[docs/status-page.md](docs/status-page.md)** for screenshots and what each section shows.
 
 ## Roadmap
 
