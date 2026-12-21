@@ -108,3 +108,14 @@ The Pico W serves a read-only status page, the way a service tech checks a real 
 `GET /api/status` returns the same data as JSON. Add `?since=<event_seq>` to get only newer events (the page does this so each poll stays small).
 
 The controller, Wi-Fi and web server run as separate asyncio tasks, so connecting or serving the page never stops the lights. The page's tick timing shows the controller's worst tick-to-tick gap; opening the page can cause one slightly late tick while the full snapshot is built.
+
+## Roadmap
+
+Planned, roughly in priority order:
+
+1. **Hardware watchdog.** Use the RP2040 watchdog (`machine.WDT`) so a hung control loop resets the board instead of leaving the lights frozen. Record the last fault and reset reason in flash for the status page, and start every boot with a few seconds of flashing red before normal operation.
+2. **Vehicle detection (actuated control).** Buttons act as detectors on the secondary street. Its green is served only when a vehicle is waiting, and is extended while vehicles keep arriving (gap-out), up to a maximum (max-out).
+3. **Accessible pedestrian signal.** A piezo buzzer on a spare pin: a slow locator tone at the button and a rapid tick during WALK.
+4. **Time-of-day plans.** Get the time over Wi-Fi (NTP) and switch timing plans by schedule: longer greens at peak times, flashing operation late at night.
+5. **Web controls.** Place a walk call, force flash, or clear a fault from the status page. This ends the read-only design, so it needs a password.
+6. **Emergency vehicle preemption.** An input that safely ends the current phase (through yellow and all red) and holds one direction green until it is released.
