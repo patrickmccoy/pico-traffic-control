@@ -283,7 +283,9 @@ class TrafficControl:
             return
         # Only red may light during the startup flash, with the hand steady.
         for name, light in (("primary", self.primary), ("secondary", self.secondary)):
-            aspect = light.aspect()
+            aspect = self._read(name, light)
+            if aspect is None:
+                return
             if aspect not in (RED, OFF):
                 self.fault(f"startup flash: {name} showing {aspect}")
                 return
@@ -344,6 +346,14 @@ class TrafficControl:
             return False
         return True
 
+    def _read(self, name, light):
+        """What a light is showing, or None (after faulting) if it can't be read."""
+        try:
+            return light.aspect()
+        except OSError as e:
+            self.fault(f"{name} light error: {e!r}")
+            return None
+
     def _show_ped(self, state, now):
         """Set the walk signal. Returns False (after faulting) if the display failed."""
         try:
@@ -361,8 +371,12 @@ class TrafficControl:
 
     def _check_outputs(self):
         """Read the pins back and fault if what is lit breaks the rules."""
-        p = self.primary.aspect()
-        s = self.secondary.aspect()
+        p = self._read("primary", self.primary)
+        if p is None:
+            return
+        s = self._read("secondary", self.secondary)
+        if s is None:
+            return
         ped = self.walk_signal.state
         if p in (OFF, MIXED) or s in (OFF, MIXED):
             self.fault(f"bad output: primary={p} secondary={s}")
@@ -438,8 +452,14 @@ class TrafficControl:
                 for p in self.phases
             ],
             "lights": {
-                "primary": {"commanded": None if flashing else phase.primary, "actual": self.primary.aspect()},
-                "secondary": {"commanded": None if flashing else phase.secondary, "actual": self.secondary.aspect()},
+                "primary": {
+                    "commanded": None if flashing else phase.primary,
+                    "actual": self._aspect_or_none(self.primary),
+                },
+                "secondary": {
+                    "commanded": None if flashing else phase.secondary,
+                    "actual": self._aspect_or_none(self.secondary),
+                },
             },
             "walk": {
                 "commanded": DONT_WALK if flashing else phase.ped,
@@ -466,6 +486,14 @@ class TrafficControl:
                 {"seq": n, "t_ms": t, "msg": m} for n, t, m in self.events if since is None or n > since
             ],
         }
+
+    @staticmethod
+    def _aspect_or_none(light):
+        """For the status page, which must keep working when a light has failed."""
+        try:
+            return light.aspect()
+        except OSError:
+            return None
 
     def _flash_reds(self, now, force=False):
         if force or time.ticks_diff(now, self._last_flash) >= self.FAULT_FLASH_MS:

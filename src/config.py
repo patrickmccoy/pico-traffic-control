@@ -14,6 +14,23 @@ GREEN2_LED = 12
 
 WALK_BUTTON = 9
 
+# True puts the two signal heads on MCP23017 expanders on the module bus
+# instead of the six pins above. See docs/design/prototype.md for the wiring.
+MCP23017_ENABLED = False
+MCP23017_PRIMARY = 0x20
+MCP23017_SECONDARY = 0x21
+# Wired to every chip's RESET, with a 10k pull-down at each one, so the lamps
+# go dark whenever the Pico resets.
+MCP23017_RESET_PIN = 18
+
+# The module bus (I2C0), separate from the walk OLED's: 3.3 V, 2.2k pull-ups.
+MODULE_I2C_ID = 0
+MODULE_I2C_SDA = 16
+MODULE_I2C_SCL = 17
+MODULE_I2C_FREQ = 100000
+# Give up on a stuck bus after 5 ms; the default 50 ms is a whole tick.
+MODULE_I2C_TIMEOUT_US = 5000
+
 # Walk signal: SparkFun Micro OLED (64x48, SSD1306) on I2C1. 3.3 V only.
 # The board has no pull-ups of its own: add 4.7k from SDA and SCL to 3.3 V.
 # Don't use GP4 on this Pico: its output can't drive low after being driven high.

@@ -80,7 +80,7 @@ The driver implements the interfaces in [`src/devices.py`](../../src/devices.py)
 | `CallInput.take_request()`       | Read `STATE`; a changed count is a request                                 |
 
 - **No heartbeat command is needed.** The controller already calls `aspect()` on every head each tick, which keeps the modules in contact. In fault mode, its red flash does the same.
-- **Errors are not hidden.** A missing reply or bad CRC raises `OSError`, which the controller turns into a fault. Whether to retry once first is a question for bench testing.
+- **Errors are not hidden.** A missing reply or bad CRC raises `OSError`, which the controller turns into a fault naming the light. Whether to retry once first is a question for bench testing.
 - **A restarted module is noticed** because `aspect()` returns `MIXED`, which is already a fault.
 - **Bus timeout:** MicroPython allows 50 ms per I2C transaction by default, a whole tick. Create the bus with `timeout=5000` (5 ms).
 - **Time per tick:** reading one module's state takes about 0.7 ms at 100 kHz, so 16 modules take about 11 ms plus Python's overhead.

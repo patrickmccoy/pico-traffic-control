@@ -6,7 +6,7 @@ A model traffic signal controller on a Raspberry Pi Pico W, written in MicroPyth
 
 - **[Hardware build](hardware.md)**: parts, wiring and photos of the setup.
 - **[Status page](status-page.md)**: a tour of the web UI, with screenshots.
-- **[Hardware design proposal](design/README.md)**: plug-in I2C signal modules, each with its own microcontroller. Not built yet.
+- **[Hardware design proposal](design/README.md)**: plug-in I2C signal modules, each with its own microcontroller, and the breadboard prototype plan. Not built yet.
 - **[Project README](../README.md)**: code layout, setup, everyday commands, how the controller works, and the roadmap.
 
 ## At a glance
