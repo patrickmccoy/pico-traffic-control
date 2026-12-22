@@ -17,6 +17,7 @@ src/                   Everything here is copied to the board's filesystem
   hardware.py          Builds the devices described in config.py
   drivers/             Implementations of those interfaces, one file per kind of hardware
     gpio.py            LEDs and a debounced, interrupt-driven button on the Pico's pins
+    mcp23017.py        Lights on MCP23017 I2C expanders (prototype, off by default)
     walk_display.py    Walk / flashing hand / don't-walk icons and countdown on the OLED
   status_led.py        Onboard LED: steady while running, rapid blink to acknowledge a walk press
   web_status.py        Read-only status web server (HTTP routing + asyncio server)
@@ -59,7 +60,7 @@ The walk OLED is laid out like a countdown signal head: the hand or walking pers
 Safety rules are enforced twice:
 
 - **At startup**, the phase table is validated (with walk slots both run and skipped): no conflicting greens, green → yellow → red only, minimum times for every kind of phase (`MIN_*_MS` in `config.py`), starting from all red, an all-red gap between directions and after a walk, walk only while all traffic is red, and walk always followed by the flashing hand. If the timings in `config.py` break a rule, the lights flash red and the fault says which one.
-- **Every tick**, the light outputs are read back from the pins and compared with the walk signal state. Any conflict, a dark or mixed light, a mismatch with the current phase, or a walk signal display error latches the controller into fault mode: both red lights flash and the walk display shows a steady hand until the board is reset. The fault's reason is saved to flash, so after the reset the status page still shows what it was.
+- **Every tick**, the light outputs are read back from the pins and compared with the walk signal state. Any conflict, a dark or mixed light, a light that doesn't answer, a mismatch with the current phase, or a walk signal display error latches the controller into fault mode: both red lights flash and the walk display shows a steady hand until the board is reset. The fault's reason is saved to flash, so after the reset the status page still shows what it was.
 - **The hardware watchdog** resets the board if the controller stops ticking for 3 seconds (a hang anywhere in the firmware), rather than leaving the lights frozen. Every boot starts with 5 seconds of flashing red before the cycle, as on a real controller. After a watchdog reset, the status page and event log say when the controller hung, in which phase, and what the firmware was doing at the time (controller tick, Wi-Fi driver, web request, or the asyncio scheduler/network stack). Late ticks of 500 ms or more go in the event log.
 
 **Stopping the app with Ctrl-C** (which `mpremote`, and so `make deploy`, `make run` and `make repl`, all do) turns the watchdog off and holds every signal on red, so the REPL and deploys aren't cut short. `make reset` (or a power cycle) starts it again.
@@ -123,7 +124,7 @@ The aim is to plug in whatever lights, walk signals and buttons you have, and co
 1. **Signal groups.** Replace the fixed primary/secondary pair with any number of named groups and a table of which ones conflict.
 2. **Multiple intersections.** Run several controllers on one Pico, each with its own fault state, and show them all on the status page.
 3. **Saved setup.** Keep devices, roles and timings in a file on the board, separate from `config.py`. Today's wiring is the default.
-4. **I2C modules.** Drivers, detection and handling of missing devices, for the hardware in the [design proposal](docs/design/README.md).
+4. **I2C modules.** A driver for lights on MCP23017 expanders is written and awaiting its [breadboard prototype](docs/design/prototype.md) (`MCP23017_ENABLED` in `config.py`). Next: drivers, detection and handling of missing devices, for the hardware in the [design proposal](docs/design/README.md).
 5. **Setup page.** Find modules, identify each one by flashing it, assign roles, and save. This needs a password.
 
 ### Features

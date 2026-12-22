@@ -4,8 +4,8 @@ Add each new driver to the lists below. The device-specific details belong in
 the driver's own test file.
 """
 import pytest
-from conftest import FakeDisplay
-from machine import Pin
+from conftest import FakeDisplay, FakeMcp23017
+from machine import I2C, Pin
 
 from devices import (
     DONT_WALK,
@@ -21,6 +21,7 @@ from devices import (
     SignalHead,
 )
 from drivers.gpio import GpioCallInput, GpioSignalHead
+from drivers.mcp23017 import Mcp23017SignalHead
 from drivers.walk_display import WalkSignal
 from traffic_control import Limits, TrafficControl, standard_cycle
 
@@ -77,6 +78,15 @@ def gpio_head():
     return head, force
 
 
+def mcp23017_head():
+    chip = FakeMcp23017(0x20)
+
+    def force(*lit):
+        chip.registers = {chip.IODIRA: 0x00, chip.OLATA: sum({RED: 1, YELLOW: 2, GREEN: 4}[a] for a in lit)}
+
+    return Mcp23017SignalHead(I2C(0), 0x20), force
+
+
 def memory_head():
     head = MemoryHead()
     return head, head.force
@@ -92,7 +102,7 @@ def memory_call():
     return call, call.press
 
 
-HEADS = [gpio_head, memory_head]
+HEADS = [gpio_head, mcp23017_head, memory_head]
 PEDS = [
     lambda: WalkSignal(FakeDisplay()),
     lambda: WalkSignal(FakeDisplay(), countdown=True),

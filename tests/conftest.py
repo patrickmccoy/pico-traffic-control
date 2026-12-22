@@ -1,7 +1,11 @@
+import asyncio
 import time
 
 import machine
 import pytest
+
+import config
+import main
 
 TICKS_PERIOD = 1 << 30  # MicroPython's ticks_ms() wraps at 2**30 ms (about 12.4 days)
 
@@ -12,6 +16,7 @@ def fresh_board():
     machine.Pin.reset_all()
     machine.I2C.devices = set()
     machine.I2C.failing = set()
+    machine.I2C.chips = {}
 
 
 class FakeClock:
@@ -42,6 +47,48 @@ def clock(monkeypatch):
     monkeypatch.setattr(time, "ticks_add", c.ticks_add, raising=False)
     monkeypatch.setattr(time, "ticks_diff", c.ticks_diff, raising=False)
     return c
+
+
+@pytest.fixture
+def board(monkeypatch, clock, tmp_path):
+    """A fake Pico: OLED answering on I2C, fresh watchdog registers, MicroPython's
+    sleep_ms functions, and a scratch folder as the board's filesystem."""
+    monkeypatch.setattr(machine.I2C, "devices", {config.OLED_ADDRESS})
+    machine.mem32.regs.clear()
+    monkeypatch.setattr(time, "sleep_ms", lambda ms: None, raising=False)
+    monkeypatch.setattr(asyncio, "sleep_ms", lambda ms: asyncio.sleep(0), raising=False)
+    monkeypatch.chdir(tmp_path)
+    main._running.clear()
+    return clock
+
+
+class FakeMcp23017:
+    """The registers of an MCP23017's port A, with an LED to ground on each lamp pin."""
+
+    IODIRA, GPIOA, OLATA = 0x00, 0x12, 0x14
+
+    def __init__(self, address):
+        self.lit_history = []
+        self.power_cycle()
+        machine.I2C.devices.add(address)
+        machine.I2C.chips[address] = self
+
+    def power_cycle(self):
+        """Also what a low pulse on RESET does: every pin becomes an input."""
+        self.registers = {self.IODIRA: 0xFF, self.OLATA: 0x00}
+
+    @property
+    def pins(self):
+        # An input floats, and its LED pulls it low.
+        return self.registers[self.OLATA] & ~self.registers[self.IODIRA] & 0xFF
+
+    def write(self, register, data):
+        (self.registers[register],) = data
+        self.lit_history.append(self.pins)
+
+    def read(self, register, length):
+        assert length == 1
+        return bytes([self.pins if register == self.GPIOA else self.registers[register]])
 
 
 class FakeDisplay:

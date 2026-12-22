@@ -156,7 +156,7 @@ function head(label, light) {
   const ok = flashing ? light.actual === "R" || light.actual === "-" : light.actual === light.commanded;
   const text = flashing && ok ? "flashing red"
     : ok ? ASPECT[light.actual]
-    : "cmd " + (flashing ? "flashing red" : ASPECT[light.commanded]) + " / pins " + ASPECT[light.actual];
+    : "cmd " + (flashing ? "flashing red" : ASPECT[light.commanded]) + " / pins " + (ASPECT[light.actual] || "not answering");
   return `<div class="housing">${lamps}</div>
     <div>${label}</div>
     <div class="${ok ? "" : "mismatch"}">${text}</div>`;

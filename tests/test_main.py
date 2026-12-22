@@ -1,7 +1,6 @@
 import asyncio
 import json
 import sys
-import time
 import types
 
 import machine
@@ -49,19 +48,6 @@ def test_describe_other_resets():
 # --- Wiring: building the controller, the control loop, Ctrl-C, main() -------------
 
 CTRL, CRUMB = 0x40058000, 0x40058018
-
-
-@pytest.fixture
-def board(monkeypatch, clock, tmp_path):
-    """A fake Pico: OLED answering on I2C, fresh watchdog registers, MicroPython's
-    sleep_ms functions, and a scratch folder as the board's filesystem."""
-    monkeypatch.setattr(machine.I2C, "devices", {config.OLED_ADDRESS})
-    machine.mem32.regs.clear()
-    monkeypatch.setattr(time, "sleep_ms", lambda ms: None, raising=False)
-    monkeypatch.setattr(asyncio, "sleep_ms", lambda ms: asyncio.sleep(0), raising=False)
-    monkeypatch.chdir(tmp_path)
-    main._running.clear()
-    return clock
 
 
 def test_walk_display_opens_when_the_oled_answers(board):

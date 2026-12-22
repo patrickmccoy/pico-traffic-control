@@ -1,6 +1,6 @@
 # Hardware design: plug-in signal modules
 
-**Status: proposal. Nothing here has been built.** This is the starting point for designing the next generation of hardware: traffic lights, walk signals and buttons that plug into a shared I2C bus instead of being wired pin by pin to the Pico.
+**Status: proposal. No hardware here has been built yet.** This is the starting point for designing the next generation of hardware: traffic lights, walk signals and buttons that plug into a shared I2C bus instead of being wired pin by pin to the Pico.
 
 - **[Signal modules](signal-modules.md)**: the hardware. Bus, power, the microcontroller on each module, circuits, prototype and acceptance tests.
 - **[Module protocol](module-protocol.md)**: what the module firmware does and how the controller talks to it.
@@ -56,7 +56,7 @@ With a microcontroller, a module flashes red by itself when it stops hearing fro
 | Tabletop use: under 2 m of cable in total, no bus extender          | Decided     |
 | One function per board; a pole is several modules chained together  | Decided     |
 | Hand-soldered boards: SOIC chip, 0805 or larger parts               | Decided     |
-| Prototype on the ATtiny1616 directly, skipping the MCP23017         | Decided     |
+| Prototype first with MCP23017 chips already on hand, then the ATtiny1616; the module design doesn't change | Decided |
 | Module firmware in C++ with megaTinyCore, in this repo (`modules/`) | Decided     |
 | Today's direct GPIO wiring stays supported                          | Decided     |
 | Detection only suggests a setup; the user confirms and saves it     | Decided     |
@@ -70,9 +70,10 @@ The Pico board has [two of its own](pico-board.md#open-questions).
 
 ## Suggested order
 
-1. Build the [Pico board and two signal heads on breadboards](prototype.md#steps), with their firmware.
-2. Run the [acceptance tests](signal-modules.md#acceptance-tests) on them.
-3. Draw the signal head schematic and board, then the carrier.
-4. Do the button module, then the walk signal.
+1. Build the [Pico board and two MCP23017 heads](prototype.md#stage-a-mcp23017-heads) on breadboards.
+2. Build [two ATtiny1616 modules](prototype.md#stage-b-attiny1616-modules), with their firmware.
+3. Run the [acceptance tests](signal-modules.md#acceptance-tests) on them.
+4. Draw the signal head schematic and board, then the carrier.
+5. Do the button module, then the walk signal.
 
 The controller software for this is planned in the [project roadmap](../../README.md#roadmap). The hardware work doesn't have to wait for it: `src/devices.py` already defines what a driver must do.

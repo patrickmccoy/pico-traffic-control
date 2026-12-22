@@ -124,7 +124,7 @@ Prototyped on a breadboard first: see [Pico board](pico-board.md) for its connec
 
 ## Prototype
 
-See [Signal head prototype](prototype.md). It uses the ATtiny1616 from the start: an MCP23017 expander can't show the failsafe, ID or lamp sensing, and its driver would be thrown away.
+See [Signal head prototype](prototype.md). It starts with MCP23017 expanders to prove the bus and the controller, then moves to the ATtiny1616 for the failsafe, ID and lamp sensing. Don't build finished modules on the MCP23017.
 
 ## Acceptance tests
 

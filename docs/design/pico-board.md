@@ -11,7 +11,8 @@
 | Direct head, primary | 4    | Red, yellow, green, GND                             | GP6, 7, 8 (9, 10, 11)          |
 | Direct head, secondary | 4  | Red, yellow, green, GND                             | GP10, 11, 12 (14, 15, 16)      |
 | Direct walk button   | 2    | Signal, GND                                         | GP9 (12)                       |
-| Expansion            | 10   | GND, 3.3 V, and the spare pins                      | GP18–22 (24–27, 29), GP26–28 (31, 32, 34) |
+| Expander reset       | 1    | RESET for the MCP23017 heads (Stage A only)         | GP18 (24)                      |
+| Expansion            | 9    | GND, 3.3 V, and the spare pins                      | GP19–22 (25–27, 29), GP26–28 (31, 32, 34) |
 | Debug                | 3    | GND, TX, RX                                         | GP0 (1), GP1 (2)               |
 
 These are the pins `src/config.py` already uses, so moving the build needs no code change. GP4 is damaged on the current Pico, and is left unconnected with GP5, GP13 and GP15.
@@ -37,10 +38,11 @@ USB 5 V (VBUS, pin 40) ─┬─ Pico W ── 3V3(OUT), pin 36 ──┬── 
 |---------|--------------------|
 | Heads run on 3.3 V LEDs, under 2 m of cable in total | No 5 V on the module connector, and no bus extender |
 | Walk signals and buttons will be separate modules on the same bus | More bus connectors matter more than more GPIO connectors. Chaining works too, but a pole with three modules is easier to wire with several |
-| Each breakout adds 10 kΩ pull-ups | With the board's 2.2 kΩ, five breakouts give 1.05 kΩ and six fall below the 1 kΩ minimum. **At most five** unless their pull-ups are removed. Finished modules have none fitted |
+| Each ATtiny1616 breakout adds 10 kΩ pull-ups | With the board's 2.2 kΩ, five breakouts give 1.05 kΩ and six fall below the 1 kΩ minimum. **At most five** unless their pull-ups are removed. Finished modules have none fitted |
 | Those pull-ups go to the module supply, not the Pico's | **Back-powering:** if the module supply is off while the Pico is on, current flows through the bus lines into the modules and may half-power them. Feeding both supplies from the same USB 5 V makes them rise and fall together. Measure it with the jumper removed |
 | Modules flash red by themselves while the Pico is down | The module supply must stay on through a Pico reset. Both A and B do this, because RUN and watchdog resets don't switch off 3V3(OUT) |
 | A shorted module cable must not stop the Pico | In position A it will, because the supply is shared. In position B, check whether the fuse acts before USB 5 V sags enough to reset the Pico |
+| The [MCP23017 stage](prototype.md#stage-a-mcp23017-heads) needs a RESET wire | One extra pin beside the bus connectors. The finished carrier doesn't need it; GP18 goes back to expansion |
 | Module faults need a logic analyzer to diagnose | Test points for SDA, SCL, both 3.3 V supplies and GND |
 
 Two more for the direct wiring:

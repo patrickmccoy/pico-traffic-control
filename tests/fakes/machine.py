@@ -80,12 +80,18 @@ class I2C:
     """An I2C bus. Devices at the addresses in I2C.devices acknowledge; writes
     to any other address fail as on real hardware (OSError ENODEV). Tests can
     change both sets at any time to unplug a device, plug it back in, or make
-    its writes fail part way (OSError EIO)."""
+    its writes fail part way (OSError EIO).
+
+    chips holds simulated chips by address, for the *_mem calls: anything with
+    write(register, data) and read(register, length)."""
 
     devices: ClassVar[set] = set()  # set by tests: e.g. {0x3D} for the walk OLED
     failing: ClassVar[set] = set()
+    chips: ClassVar[dict] = {}
 
     def __init__(self, *args, **kwargs):
+        self.args = args
+        self.kwargs = kwargs
         self.writes = []
 
     def scan(self):
@@ -98,6 +104,14 @@ class I2C:
     def writevto(self, addr, bufs):
         self._check(addr)
         self.writes.append(b"".join(bytes(b) for b in bufs))
+
+    def writeto_mem(self, addr, register, buf):
+        self._check(addr)
+        I2C.chips[addr].write(register, bytes(buf))
+
+    def readfrom_mem(self, addr, register, length):
+        self._check(addr)
+        return I2C.chips[addr].read(register, length)
 
     def _check(self, addr):
         if addr not in I2C.devices:

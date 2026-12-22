@@ -5,15 +5,41 @@ from machine import I2C, Pin
 
 import config
 from drivers.gpio import GpioCallInput, GpioSignalHead
+from drivers.mcp23017 import Mcp23017SignalHead
 from drivers.walk_display import OledWalkDisplay, WalkSignal
 
 
 def make_signal_heads():
     """The primary and secondary signal heads."""
+    if config.MCP23017_ENABLED:
+        return make_mcp23017_heads()
     return (
         GpioSignalHead(config.RED_LED, config.YELLOW_LED, config.GREEN_LED),
         GpioSignalHead(config.RED2_LED, config.YELLOW2_LED, config.GREEN2_LED),
     )
+
+
+def make_mcp23017_heads():
+    # A low pulse clears whatever the chips were doing before this reset. Until
+    # now the pull-down on this line has held them in reset, with the lamps dark.
+    reset = Pin(config.MCP23017_RESET_PIN, Pin.OUT, value=0)
+    time.sleep_ms(1)
+    reset.on()
+    time.sleep_ms(1)
+    i2c = I2C(
+        config.MODULE_I2C_ID,
+        sda=Pin(config.MODULE_I2C_SDA),
+        scl=Pin(config.MODULE_I2C_SCL),
+        freq=config.MODULE_I2C_FREQ,
+        timeout=config.MODULE_I2C_TIMEOUT_US,
+    )
+    addresses = (config.MCP23017_PRIMARY, config.MCP23017_SECONDARY)
+    found = i2c.scan()
+    for address in addresses:
+        if address not in found:
+            # The controller faults on its first write; this says why.
+            print(f"signal head not found at {hex(address)} (I2C scan: {[hex(a) for a in found]})")
+    return tuple(Mcp23017SignalHead(i2c, address) for address in addresses)
 
 
 def make_walk_button():
