@@ -32,11 +32,12 @@ Before committing, check each picture for anything personal: your Wi-Fi network 
 
 | File                         | Shows                                          | Used in          |
 |------------------------------|------------------------------------------------|------------------|
-| `setup-overview.jpg`         | The whole bench setup                          | README, hardware |
-| `pico-wiring.jpg`            | Close-up of the Pico W wiring                  | hardware         |
-| `oled-walk.jpg`              | OLED showing the walking person                | hardware         |
-| `oled-countdown.jpg`         | OLED showing the flashing hand and countdown   | hardware         |
-| `oled-dont-walk.jpg`         | OLED showing the steady hand                   | hardware         |
+| `setup-overview.jpg` ✓       | The whole bench setup                          | README, hardware |
+| `pico-wiring.jpg` ✓          | Close-up of the Pico W wiring                  | hardware         |
+| `wiring-overview.jpg` ✓      | Top-down view of the wiring to the breadboard  | hardware         |
+| `oled-walk.jpg` ✓            | OLED showing the walking person                | hardware         |
+| `oled-countdown.jpg` ✓       | OLED showing the flashing hand and countdown   | hardware         |
+| `oled-dont-walk.jpg` ✓       | OLED showing the steady hand                   | hardware         |
 | `status-overview.png` ✓      | The status page in normal operation            | status-page      |
 | `status-walk-countdown.png` ✓ | The status page during a walk                 | status-page      |
 | `status-fault.png` ✓         | The status page in fault mode                  | status-page      |

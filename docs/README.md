@@ -2,7 +2,7 @@
 
 A model traffic signal controller on a Raspberry Pi Pico W, written in MicroPython. It runs two signal heads, an exclusive pedestrian crossing with a countdown, and a status page served over Wi-Fi. A latched fault mode flashes red whenever the outputs break the safety rules.
 
-<!-- Hero photo: the whole bench setup. See images/README.md. -->
+![The bench setup: two signal heads, the walk signal OLED and the walk button, run by a Pico W](images/setup-overview.jpg)
 
 - **[Hardware build](hardware.md)**: parts, wiring and photos of the setup.
 - **[Status page](status-page.md)**: a tour of the web UI, with screenshots.

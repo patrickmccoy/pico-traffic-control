@@ -2,7 +2,7 @@
 
 This is the current build, with every part wired straight to the Pico. For the planned plug-in I2C modules, see the [hardware design proposal](design/README.md).
 
-<!-- Photo: overall bench setup (images/setup-overview.jpg). -->
+![The bench setup: the Pico W behind a breadboard with the two signal heads, the walk OLED on the left and the walk button in front](images/setup-overview.jpg)
 
 ## Parts
 
@@ -26,13 +26,21 @@ This is the current build, with every part wired straight to the Pico. For the p
 
 Pin numbers and timings live in [`src/config.py`](../src/config.py), and [`src/hardware.py`](../src/hardware.py) turns them into devices. To support other hardware, see "Adding hardware" in the [project README](../README.md#how-it-works).
 
-<!-- Photo: close-up of the Pico wiring (images/pico-wiring.jpg). -->
+The Pico W sits on a screw-terminal breakout board, so each jumper wire is clamped under the terminal for its pin:
+
+![Close-up of the Pico W on its screw-terminal breakout, with jumper wires clamped into the terminals along the GP side](images/pico-wiring.jpg)
+
+From above, the wires run from the breakout to the breadboard:
+
+![Top-down view of the wiring from the Pico W breakout to the breadboard](images/wiring-overview.jpg)
 
 ## The walk signal OLED
 
 The OLED is laid out like a combined countdown signal head: the hand or walking person on the left, and during the flashing-hand clearance the seconds left in large seven-segment digits on the right.
 
-<!-- Photos: images/oled-walk.jpg, images/oled-countdown.jpg, images/oled-dont-walk.jpg. -->
+| Walk | Flashing hand and countdown | Steady hand |
+|------|-----------------------------|-------------|
+| ![OLED showing the walking person while both signal heads are red](images/oled-walk.jpg) | ![OLED showing the hand and the seconds left in the clearance](images/oled-countdown.jpg) | ![OLED showing the steady hand](images/oled-dont-walk.jpg) |
 
 Getting the older Micro OLED talking took some work:
 
