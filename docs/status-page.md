@@ -29,7 +29,11 @@ All traffic is red and the flashing-hand clearance is counting down. The event l
 
 ### In fault mode
 
-Unplugging the OLED's data wire made the walk display fail, which latched the controller into fault mode. The red lights flash (this shot caught them dark), the reason is shown under Monitor and in the event log, and the signal heads flag that the pins no longer match the phase. Only a reset clears a fault.
+Unplugging the OLED's data wire made the walk display fail, which latched the controller into fault mode. The red lights flash (this shot caught them dark), and the reason is shown under Monitor and in the event log. Only a reset clears a fault.
+
+The page has changed since this screenshot: in fault mode the signal heads now say "flashing red" rather than flagging a mismatch with the phase, and the System panel also shows the watchdog, the last reset and the fault before it.
+
+A timing in `config.py` that breaks a safety rule also starts the controller in fault mode, with the rule as the reason.
 
 ![The status page in fault mode: a red FAULT badge, both heads dark mid-flash, and the walk signal display error as the reason](images/status-fault.png)
 

@@ -1,5 +1,7 @@
 # Hardware build
 
+This is the current build, with every part wired straight to the Pico. For the planned plug-in I2C modules, see the [hardware design proposal](design/README.md).
+
 <!-- Photo: overall bench setup (images/setup-overview.jpg). -->
 
 ## Parts
@@ -22,7 +24,7 @@
 | Walk signal OLED RST             | GP14 (pin 19)             | Pulsed low at startup; the older Micro OLED won't answer without it |
 | Walk signal OLED 3V3 / GND       | 3V3(OUT) (pin 36) / GND   | **3.3 V only**                                                     |
 
-Pin numbers and timings live in [`src/config.py`](../src/config.py).
+Pin numbers and timings live in [`src/config.py`](../src/config.py), and [`src/hardware.py`](../src/hardware.py) turns them into devices. To support other hardware, see "Adding hardware" in the [project README](../README.md#how-it-works).
 
 <!-- Photo: close-up of the Pico wiring (images/pico-wiring.jpg). -->
 

@@ -3,7 +3,7 @@
 
 Traffic signal controls on a Raspberry Pi Pico W board, written in MicroPython.
 
-**[Documentation](docs/README.md)**: the hardware build with photos, and a tour of the status page.
+**[Documentation](docs/README.md)**: the hardware build, a tour of the status page, and the design proposal for plug-in I2C signal modules.
 
 ## Layout
 
@@ -27,12 +27,15 @@ src/                   Everything here is copied to the board's filesystem
     ssd1306.py         SSD1306 OLED driver, vendored from micropython-lib
     wifi.py            Wi-Fi: join a network, fall back to an access point, reconnect
 tests/                 Host-side pytest tests (run on your computer, not the board)
-  fakes/machine.py     Stand-in for MicroPython's machine module
+  fakes/               Stand-ins for MicroPython's modules (machine, network and others)
+  test_driver_contract.py  What every hardware driver must do
+  test_invariants.py   Safety rules checked after every output write, with random tables and failures
 scripts/
   flash-firmware.sh    Downloads MicroPython for the Pico W and flashes it
   prep_image.py        Shrinks and strips metadata from images for docs/images
   capture_status.py    Screenshots the live status page for the docs, Wi-Fi name and IP masked
 docs/                  Public docs: hardware build, status page tour, images
+  design/              Design proposal for plug-in I2C signal modules (not built yet)
 firmware/              Downloaded .uf2 files (git-ignored)
 ```
 
@@ -113,6 +116,18 @@ See **[docs/status-page.md](docs/status-page.md)** for screenshots and what each
 
 ## Roadmap
 
+### Plug-in hardware and multiple intersections
+
+The aim is to plug in whatever lights, walk signals and buttons you have, and configure them without editing code. Done so far: faults that fail safe when a device stops responding, and driver interfaces (`src/devices.py`). Next, in order:
+
+1. **Signal groups.** Replace the fixed primary/secondary pair with any number of named groups and a table of which ones conflict.
+2. **Multiple intersections.** Run several controllers on one Pico, each with its own fault state, and show them all on the status page.
+3. **Saved setup.** Keep devices, roles and timings in a file on the board, separate from `config.py`. Today's wiring is the default.
+4. **I2C modules.** Drivers, detection and handling of missing devices, for the hardware in the [design proposal](docs/design/README.md).
+5. **Setup page.** Find modules, identify each one by flashing it, assign roles, and save. This needs a password.
+
+### Features
+
 Planned, roughly in priority order:
 
 1. **Vehicle detection (actuated control).** Buttons act as detectors on the secondary street. Its green is served only when a vehicle is waiting, and is extended while vehicles keep arriving (gap-out), up to a maximum (max-out).
@@ -123,6 +138,6 @@ Planned, roughly in priority order:
 
 ## Tests and CI
 
-The tests run on your computer, not the board. `tests/fakes/` stands in for MicroPython's `machine`, `network`, `framebuf` and `micropython` modules, and the fake clock wraps at 2³⁰ ms like the Pico's `ticks_ms()`, so timing code that would break after 12 days of uptime fails a test. They cover the phase-table safety rules, the runtime output monitor, fault latching, the startup flash, the watchdog, the walk button's debounce, the walk signal and countdown, Wi-Fi fallback and retries, the web server, and the wiring in `main.py`.
+The tests run on your computer, not the board. `tests/fakes/` stands in for MicroPython's `machine`, `network`, `framebuf` and `micropython` modules, and the fake clock wraps at 2³⁰ ms like the Pico's `ticks_ms()`, so timing code that would break after 12 days of uptime fails a test. They cover the phase-table safety rules, the runtime output monitor, fault latching, the hardware driver contract, the startup flash, the watchdog, the walk button's debounce, the walk signal and countdown, Wi-Fi fallback and retries, the web server, and the wiring in `main.py`.
 
 GitHub Actions runs `make lint`, `make mpy-check` and `make coverage` on every push to `main` and every pull request (`.github/workflows/ci.yml`). Keep the `mpy-cross` version in `pyproject.toml` in step with the firmware version in `scripts/flash-firmware.sh`.
