@@ -1,6 +1,16 @@
 import pytest
 from conftest import TICKS_PERIOD, FakeDisplay
 
+from drivers.gpio import GpioCallInput, GpioSignalHead
+from drivers.walk_display import (
+    BLANK,
+    DONT_WALK,
+    HAND,
+    PED_CLEAR,
+    PERSON,
+    WALK,
+    WalkSignal,
+)
 from status_led import StatusLed
 from traffic_control import (
     GREEN,
@@ -9,12 +19,9 @@ from traffic_control import (
     Limits,
     Phase,
     TrafficControl,
-    TrafficLight,
     standard_cycle,
     validate_phases,
 )
-from walk_button import WalkButton
-from walk_signal import BLANK, DONT_WALK, HAND, PED_CLEAR, PERSON, WALK, WalkSignal
 
 TIMES = {"primary_green_ms": 8000, "secondary_green_ms": 5000, "yellow_ms": 2000, "all_red_ms": 1000,
              "walk_ms": 7000, "ped_clear_ms": 10000}
@@ -24,10 +31,10 @@ LIMITS = Limits(green_ms=1000, yellow_ms=2000, all_red_ms=1000, walk_ms=1000, pe
 def make_controller(clock, display=True, countdown=False, startup_flash_ms=0):
     display = FakeDisplay() if display else None
     walk_signal = WalkSignal(display, flash_ms=500, countdown=countdown)
-    button = WalkButton(9)
+    button = GpioCallInput(9)
     led = StatusLed("LED", ack_ms=1000, toggle_ms=100)
     control = TrafficControl(
-        TrafficLight(6, 7, 8), TrafficLight(10, 11, 12), walk_signal,
+        GpioSignalHead(6, 7, 8), GpioSignalHead(10, 11, 12), walk_signal,
         standard_cycle(**TIMES), LIMITS, walk_button=button, status_led=led,
         startup_flash_ms=startup_flash_ms,
     )
@@ -214,9 +221,9 @@ def test_no_countdown_unless_enabled(clock):
 
 def test_bench_mode_runs_walks_without_a_display(clock, capsys):
     walk_signal = WalkSignal(None, flash_ms=500, bench=True)
-    button = WalkButton(9)
+    button = GpioCallInput(9)
     control = TrafficControl(
-        TrafficLight(6, 7, 8), TrafficLight(10, 11, 12), walk_signal,
+        GpioSignalHead(6, 7, 8), GpioSignalHead(10, 11, 12), walk_signal,
         standard_cycle(**TIMES), LIMITS, walk_button=button,
     )
     button._pin.press()
@@ -466,7 +473,7 @@ def test_table_must_be_safe_with_walk_slots_skipped_too():
 
 def test_controller_refuses_an_unsafe_table(clock):
     with pytest.raises(ValueError):
-        TrafficControl(TrafficLight(6, 7, 8), TrafficLight(10, 11, 12), WalkSignal(FakeDisplay()),
+        TrafficControl(GpioSignalHead(6, 7, 8), GpioSignalHead(10, 11, 12), WalkSignal(FakeDisplay()),
                        [R0, PG, R1], LIMITS)
 
 
@@ -594,19 +601,3 @@ def test_snapshot_times_are_right_across_the_wrap(clock):
     run(control, clock, 1500)  # 1 s all red, then 0.5 s into primary green
     phase = control.snapshot()["phase"]
     assert phase["name"] == "primary green" and phase["elapsed_ms"] == 500
-
-
-# --- TrafficLight ------------------------------------------------------------
-
-@pytest.mark.parametrize("aspect, lamps", [(RED, (1, 0, 0)), (YELLOW, (0, 1, 0)), (GREEN, (0, 0, 1))])
-def test_light_shows_exactly_one_lamp(aspect, lamps):
-    light = TrafficLight(6, 7, 8)
-    light.show(GREEN)
-    light.show(aspect)
-    assert (light.red.value(), light.yellow.value(), light.green.value()) == lamps
-    assert light.aspect() == aspect
-
-
-def test_light_refuses_an_unknown_aspect():
-    with pytest.raises(ValueError, match="unknown aspect"):
-        TrafficLight(6, 7, 8).show("B")

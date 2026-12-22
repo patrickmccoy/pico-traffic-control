@@ -1,10 +1,8 @@
-# walk_signal.py — pedestrian signal (hand / walking person) on a small display,
+# walk_display.py — pedestrian signal (hand / walking person) on a small display,
 # with an optional countdown of the flashing-hand clearance interval.
 import time
 
-DONT_WALK = "dont_walk"  # steady hand
-WALK = "walk"  # steady walking person
-PED_CLEAR = "ped_clear"  # flashing hand: finish crossing, don't start
+from devices import DONT_WALK, PED_CLEAR, WALK, PedSignal
 
 # 16x16 icons: '#' lit, '.' dark.
 HAND = (
@@ -130,7 +128,7 @@ class OledWalkDisplay:
                 oled.fill_rect(*rect, 1)
 
 
-class WalkSignal:
+class WalkSignal(PedSignal):
     """Shows a pedestrian state on a display. Call tick() often while flashing.
 
     display is anything with draw(rows, count), e.g. OledWalkDisplay. show()

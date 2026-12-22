@@ -8,10 +8,11 @@ import machine
 import pytest
 
 import config
+import hardware
 import main
 import watchdog
+from drivers.walk_display import DONT_WALK, HAND, OledWalkDisplay
 from traffic_control import standard_cycle
-from walk_signal import DONT_WALK, HAND, OledWalkDisplay
 
 PHASES = standard_cycle(8000, 5000, 2000, 1000, 7000, 10000)
 
@@ -64,11 +65,11 @@ def board(monkeypatch, clock, tmp_path):
 
 
 def test_walk_display_opens_when_the_oled_answers(board):
-    assert isinstance(main.open_walk_display(), OledWalkDisplay)
+    assert isinstance(hardware.open_walk_display(), OledWalkDisplay)
 
 
 def test_frames_go_out_through_the_real_oled_driver(board):
-    display = main.open_walk_display()
+    display = hardware.open_walk_display()
     oled = display._oled
     sent = len(oled.i2c.writes)
     display.draw(HAND, 10)
@@ -81,7 +82,7 @@ def test_frames_go_out_through_the_real_oled_driver(board):
 
 def test_walk_display_missing_reports_the_bus_scan(board, monkeypatch, capsys):
     monkeypatch.setattr(machine.I2C, "devices", {0x70})
-    assert main.open_walk_display() is None
+    assert hardware.open_walk_display() is None
     out = capsys.readouterr().out
     assert "not found at 0x3d" in out and "I2C scan: ['0x70']" in out
 
@@ -251,7 +252,7 @@ def test_describe_reset_in_a_phase_the_table_no_longer_has():
 def test_oled_options(board, monkeypatch, reset_pin, flip):
     monkeypatch.setattr(config, "OLED_RESET_PIN", reset_pin)
     monkeypatch.setattr(config, "OLED_FLIP_180", flip)
-    assert isinstance(main.open_walk_display(), OledWalkDisplay)
+    assert isinstance(hardware.open_walk_display(), OledWalkDisplay)
 
 
 def test_ctrl_c_with_a_broken_display_still_holds_red(board):
@@ -380,8 +381,8 @@ def test_ctrl_c_with_one_dead_light_still_sets_the_others(board, monkeypatch):
 ])
 def test_each_lamp_is_on_its_configured_pin(board, light, lamps):
     control = main.build_controller()
-    control.primary.all_off()
-    control.secondary.all_off()
+    control.primary.show("-")
+    control.secondary.show("-")
     traffic_pins = {getattr(config, n) for n in
                     ("RED_LED", "YELLOW_LED", "GREEN_LED", "RED2_LED", "YELLOW2_LED", "GREEN2_LED")}
     assert len(traffic_pins) == 6
@@ -391,7 +392,7 @@ def test_each_lamp_is_on_its_configured_pin(board, light, lamps):
 
 
 def test_oled_is_reset_with_a_low_pulse_before_use(board):
-    main.open_walk_display()
+    hardware.open_walk_display()
     assert [v for p, v in machine.Pin.writes if p == config.OLED_RESET_PIN] == [1, 0, 1]
 
 

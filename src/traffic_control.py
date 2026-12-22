@@ -1,16 +1,9 @@
-# traffic_control.py — a red/yellow/green traffic light and a tick-driven controller.
+# traffic_control.py — the phase table, its safety rules, and the tick-driven controller.
+#
+# Nothing here touches the hardware directly: see devices.py for the interfaces.
 import time
 
-from machine import Pin
-
-from walk_signal import DONT_WALK, PED_CLEAR, WALK
-
-# Aspects a light can show. OFF and MIXED are only ever read back from the pins.
-RED = "R"
-YELLOW = "Y"
-GREEN = "G"
-OFF = "-"
-MIXED = "?"
+from devices import DONT_WALK, GREEN, MIXED, OFF, PED_CLEAR, RED, WALK, YELLOW
 
 # Allowed aspect changes for one light between consecutive phases.
 # A green must go through yellow before red; red may go straight to green.
@@ -345,10 +338,7 @@ class TrafficControl:
         still contains the error, so one dead light never stops the others.
         """
         try:
-            if aspect == OFF:
-                light.all_off()
-            else:
-                light.show(aspect)
+            light.show(aspect)
         except Exception as e:  # noqa: BLE001 — whatever went wrong, the other lights must still be made safe
             self.fault(f"{name} light error: {e!r}")
             return False
@@ -486,53 +476,3 @@ class TrafficControl:
             aspect = RED if self._reds_lit else OFF
             self._command("primary", self.primary, aspect)
             self._command("secondary", self.secondary, aspect)
-
-
-class TrafficLight:
-    def __init__(self, red, yellow, green):
-        self.red = Pin(red, Pin.OUT)
-        self.yellow = Pin(yellow, Pin.OUT)
-        self.green = Pin(green, Pin.OUT)
-
-    def show(self, aspect):
-        if aspect == RED:
-            self.red_active()
-        elif aspect == YELLOW:
-            self.yellow_active()
-        elif aspect == GREEN:
-            self.green_active()
-        else:
-            raise ValueError(f"unknown aspect {aspect}")
-
-    def aspect(self):
-        """What the light is actually showing, read back from the pins."""
-        lit = (self.red.value(), self.yellow.value(), self.green.value())
-        if lit == (1, 0, 0):
-            return RED
-        if lit == (0, 1, 0):
-            return YELLOW
-        if lit == (0, 0, 1):
-            return GREEN
-        if lit == (0, 0, 0):
-            return OFF
-        return MIXED
-
-    def all_off(self):
-        self.red.off()
-        self.yellow.off()
-        self.green.off()
-
-    def red_active(self):
-        self.green.off()
-        self.yellow.off()
-        self.red.on()
-
-    def yellow_active(self):
-        self.green.off()
-        self.red.off()
-        self.yellow.on()
-
-    def green_active(self):
-        self.red.off()
-        self.yellow.off()
-        self.green.on()

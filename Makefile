@@ -2,6 +2,9 @@
 PORT ?= auto
 MPREMOTE := uv run mpremote connect $(PORT)
 DEVICE_FILES := $(filter-out src/secrets.example.py,$(wildcard src/*.py))
+# Every folder in src/ goes to the board, so new ones need no change here.
+DEVICE_DIRS := $(sort $(shell find src -mindepth 1 -maxdepth 1 -type d ! -name __pycache__))
+DEVICE_SOURCES := $(filter-out src/secrets.example.py,$(sort $(shell find src -name '*.py')))
 
 .PHONY: help setup flash deploy run repl ls reset wipe lint test coverage mpy-check ci check-device
 
@@ -37,7 +40,8 @@ check-device:
 	  fi; exit 1; }
 
 deploy: check-device
-	$(MPREMOTE) cp $(DEVICE_FILES) : + cp -r src/lib : + cp -r src/www : + reset
+	@find src -name __pycache__ -type d -prune -exec rm -rf {} +  # left by the host tests; no use on the board
+	$(MPREMOTE) cp $(DEVICE_FILES) : $(foreach d,$(DEVICE_DIRS),+ cp -r $(d) :) + reset
 
 # src is mounted at /remote; put /remote/lib on the path so src/lib modules
 # win over any older copies deployed to the board's /lib.
@@ -68,7 +72,7 @@ coverage:
 # The host tests run on CPython; this makes sure the board's MicroPython (same
 # version as the firmware) can compile every file we deploy.
 mpy-check:
-	@for f in $(DEVICE_FILES) $(wildcard src/lib/*.py); do \
+	@for f in $(DEVICE_SOURCES); do \
 		uv run mpy-cross -march=armv6m -o /dev/null $$f || exit 1; \
 	done
 	@echo "mpy-cross: all files compile for MicroPython"

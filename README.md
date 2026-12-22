@@ -13,8 +13,11 @@ src/                   Everything here is copied to the board's filesystem
   main.py              Application entry point (runs after boot.py)
   config.py            Pin assignments, signal timing and other settings
   traffic_control.py   Phase table, safety validation and the tick-driven controller
-  walk_signal.py       Walk / flashing hand / don't-walk icons and countdown on the OLED
-  walk_button.py       Debounced, interrupt-driven walk button
+  devices.py           The interfaces the controller uses: signal head, pedestrian signal, call input
+  hardware.py          Builds the devices described in config.py
+  drivers/             Implementations of those interfaces, one file per kind of hardware
+    gpio.py            LEDs and a debounced, interrupt-driven button on the Pico's pins
+    walk_display.py    Walk / flashing hand / don't-walk icons and countdown on the OLED
   status_led.py        Onboard LED: steady while running, rapid blink to acknowledge a walk press
   web_status.py        Read-only status web server (HTTP routing + asyncio server)
   watchdog.py          Hardware watchdog, and why the board last reset (survives the reset)
@@ -57,6 +60,8 @@ Safety rules are enforced twice:
 - **The hardware watchdog** resets the board if the controller stops ticking for 3 seconds (a hang anywhere in the firmware), rather than leaving the lights frozen. Every boot starts with 5 seconds of flashing red before the cycle, as on a real controller. After a watchdog reset, the status page and event log say when the controller hung, in which phase, and what the firmware was doing at the time (controller tick, Wi-Fi driver, web request, or the asyncio scheduler/network stack). Late ticks of 500 ms or more go in the event log.
 
 **Stopping the app with Ctrl-C** (which `mpremote`, and so `make deploy`, `make run` and `make repl`, all do) turns the watchdog off and holds every signal on red, so the REPL and deploys aren't cut short. `make reset` (or a power cycle) starts it again.
+
+**Adding hardware.** The controller only knows the three interfaces in `devices.py`. To support a new kind of light, walk signal or button, write a driver in `src/drivers/`, choose it in `hardware.py`, and add it to `tests/test_driver_contract.py`, which checks the behavior the controller relies on.
 
 ## Prerequisites
 

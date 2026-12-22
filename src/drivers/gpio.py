@@ -1,11 +1,45 @@
-# walk_button.py — a class to control a cross-walk button.
+# gpio.py — devices wired straight to the Pico's pins.
 import time
 
 from machine import Pin
 
+from devices import GREEN, MIXED, OFF, RED, YELLOW, CallInput, SignalHead
 
-class WalkButton:
-    """Counts each press once, however long it is held.
+
+class GpioSignalHead(SignalHead):
+    """Three LEDs, each on its own pin."""
+
+    def __init__(self, red, yellow, green):
+        self.red = Pin(red, Pin.OUT)
+        self.yellow = Pin(yellow, Pin.OUT)
+        self.green = Pin(green, Pin.OUT)
+
+    def show(self, aspect):
+        if aspect not in (RED, YELLOW, GREEN, OFF):
+            raise ValueError(f"unknown aspect {aspect}")
+        lamps = ((GREEN, self.green), (RED, self.red), (YELLOW, self.yellow))
+        for colour, pin in lamps:
+            if colour != aspect:
+                pin.off()
+        for colour, pin in lamps:
+            if colour == aspect:
+                pin.on()
+
+    def aspect(self):
+        lit = (self.red.value(), self.yellow.value(), self.green.value())
+        if lit == (1, 0, 0):
+            return RED
+        if lit == (0, 1, 0):
+            return YELLOW
+        if lit == (0, 0, 1):
+            return GREEN
+        if lit == (0, 0, 0):
+            return OFF
+        return MIXED
+
+
+class GpioCallInput(CallInput):
+    """A push button to ground. Counts each press once, however long it is held.
 
     An interrupt catches the press, so even a quick one between ticks counts.
     The contacts bounce on release as well as on press, so after a press the

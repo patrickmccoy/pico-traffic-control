@@ -1,7 +1,7 @@
 import pytest
 from conftest import FakeDisplay, FakeOled
 
-from walk_signal import (
+from drivers.walk_display import (
     BLANK,
     DIGIT_SEGMENTS,
     DONT_WALK,

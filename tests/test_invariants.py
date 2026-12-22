@@ -11,6 +11,8 @@ import pytest
 from conftest import TICKS_PERIOD, FakeDisplay
 from machine import Pin
 
+from drivers.gpio import GpioCallInput, GpioSignalHead
+from drivers.walk_display import DONT_WALK, PED_CLEAR, WALK, WalkSignal
 from traffic_control import (
     GREEN,
     RED,
@@ -18,33 +20,23 @@ from traffic_control import (
     Limits,
     Phase,
     TrafficControl,
-    TrafficLight,
     standard_cycle,
     validate_phases,
 )
-from walk_button import WalkButton
-from walk_signal import DONT_WALK, PED_CLEAR, WALK, WalkSignal
 
 LIMITS = Limits(green_ms=1000, yellow_ms=2000, all_red_ms=1000, walk_ms=1000, ped_clear_ms=1000)
 HEADS = {"primary": (6, 7, 8), "secondary": (10, 11, 12)}
 
 
-class FlakyLight(TrafficLight):
+class FlakyLight(GpioSignalHead):
     """A light on a bus: while dead, every write fails and the lamps stay as they were."""
 
     dead = False
 
     def show(self, aspect):
-        self._reach()
-        super().show(aspect)
-
-    def all_off(self):
-        self._reach()
-        super().all_off()
-
-    def _reach(self):
         if self.dead:
             raise OSError(5, "EIO")
+        super().show(aspect)
 
 
 class WatchedWalkSignal(WalkSignal):
@@ -65,7 +57,7 @@ class Street:
         self.clock = clock
         self.display = FakeDisplay()
         self.walk = WatchedWalkSignal(self.display, countdown=True)
-        self.button = WalkButton(9)
+        self.button = GpioCallInput(9)
         self.now = 0  # never wraps, unlike the clock
         self.released_at = {}  # when each movement was last released
         self.yellow_since = {}
