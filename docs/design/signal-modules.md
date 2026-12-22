@@ -45,8 +45,8 @@ Some sensors do use `0x10`–`0x1F` (accelerometers at `0x18`/`0x19`, for exampl
 - The Pico's `3V3(OUT)` pin should supply [no more than 300 mA](https://pip-assets.raspberrypi.com/categories/686-raspberry-pi-pico-w/documents/RP-008312-DS-2-pico-w-datasheet.pdf).
 - Budget **15 mA per module**: one lamp at 5 mA, the microcontroller, and margin *(estimate)*. Sixteen modules come to 240 mA, which leaves little room.
 - So the carrier must have **its own 3.3 V regulator, 500 mA or more, fed from 5 V**, for the module bus. Join only the grounds to the Pico's supply, not the two 3.3 V rails.
-- Because the rails are separate, check that neither side feeds the other through SDA and SCL when only one is powered. Take the pull-ups from the Pico's 3.3 V.
-- Fit a resettable fuse on the bus supply, so a shorted cable doesn't take the Pico down.
+- Because the rails are separate, check that neither side feeds the other through SDA and SCL when only one is powered. Take the pull-ups from the Pico's 3.3 V, and feed both supplies from the same 5 V so they rise and fall together.
+- Fit a resettable fuse in the regulator's 5 V feed, so a shorted cable doesn't take the Pico down.
 - Qwiic connectors aren't designed for hot-plugging. A module that is unplugged while running must fail safe, but plug modules in with the power off.
 
 ## The module microcontroller
@@ -67,6 +67,8 @@ Some sensors do use `0x10`–`0x1F` (accelerometers at `0x18`/`0x19`, for exampl
 | Drive            | 40 mA per pin absolute maximum, so it can drive 5 mA LEDs directly           |
 | Pins             | 18 I/O in a 20-pin package, one used for programming (UPDI)                  |
 | Clock            | Run at 10 MHz or less at 3.3 V; 20 MHz needs a higher supply                 |
+
+Use the SOIC-20 version (ATtiny1616-SN) for hand soldering.
 
 Figures are from the [ATtiny1614/1616/1617 datasheet](https://ww1.microchip.com/downloads/en/DeviceDoc/ATtiny1614-16-17-DataSheet-DS40002204A.pdf). Confirm the clock limit and pin assignments there when drawing the schematic.
 
@@ -91,6 +93,7 @@ Alternatives considered:
 ```
 
 - **Lamps:** one MCU pin and one resistor per LED, lit when the pin is high, about 5 mA each. Example: a red LED with a 2.0 V drop needs (3.3 − 2.0) / 5 mA ≈ 270 Ω.
+- **LEDs:** 5 mm through-hole, in a vertical row with equal spacing, red at the top. Set the spacing from the housing before drawing the board.
 - **Choose LEDs with a forward voltage of 2.4 V or less.** This matters most for green: many bright "true green" LEDs need about 3 V, which leaves too little for the resistor on a 3.3 V supply. Yellow-green types are around 2.1 V. Brighter lamps need a 5 V supply and a transistor each, which this connector doesn't carry.
 - **Dark by default:** every lamp must be off while the MCU is in reset or being programmed. LEDs driven from the pin to ground do this. If transistors are added, each gate needs a pull-down.
 - **Lamp sensing:** all three LEDs return to ground through one 10 Ω resistor, read by the ADC. A 5 mA lamp gives 50 mV, about 90 counts on a 10-bit ADC with a 0.55 V reference. It detects an open or unplugged LED, which reading the pin can't. Include the footprint even if the first firmware doesn't use it; fit 0 Ω to bypass it.
@@ -111,21 +114,17 @@ The same circuit, with a push button to ground and a "wait" LED. The module debo
 
 ## Carrier board
 
-- Socket for the Pico W, with the BOOTSEL button and USB port reachable
+Prototyped on a breadboard first: see [Pico board](pico-board.md) for its connectors, power and what the modules need from it. The finished board also needs:
+
+- A socket for the Pico W, with the BOOTSEL button and USB port reachable
 - At least two module bus connectors, the pull-ups, the regulator and the fuse
 - The OLED bus on GP2/GP3, with 4.7 kΩ pull-ups and the reset line on GP14
-- Headers for today's direct wiring (GP6–8, GP9, GP10–12)
-- A reset button on the Pico's RUN pin, and test points for SDA, SCL, 3.3 V and GND
+- Headers for today's direct wiring (GP6–8, GP9, GP10–12), with the lamp resistors on the carrier
+- A reset button on the Pico's RUN pin, and test points for SDA, SCL, both 3.3 V supplies and GND
 
-## Prototype with an MCP23017
+## Prototype
 
-An [MCP23017](https://ww1.microchip.com/downloads/en/devicedoc/20001952c.pdf) breakout on a breadboard is enough to prove the bus, the wiring and an I2C driver before any firmware exists. One chip runs up to five heads (16 pins, 3 each).
-
-- **Wire its RESET pin to a Pico GPIO, with a 10 kΩ pull-down.** When the Pico resets, its pins float, the pull-down holds the expander in reset, its pins become inputs and the lamps go dark. Remove any pull-up the breakout has on RESET.
-- **Limits:** 25 mA per pin, 125 mA into VDD in total.
-- **What it can't do:** if the Pico hangs without resetting, the lamps stay as they were until the 3 s watchdog fires, as with today's direct wiring. It has no ID and no lamp sensing.
-
-Bench use only. Don't build finished modules on it.
+See [Signal head prototype](prototype.md). It uses the ATtiny1616 from the start: an MCP23017 expander can't show the failsafe, ID or lamp sensing, and its driver would be thrown away.
 
 ## Acceptance tests
 
