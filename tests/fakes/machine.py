@@ -4,49 +4,86 @@ from typing import ClassVar
 
 
 class Pin:
+    """A GPIO pin. State belongs to the pin number, as on the board: two Pin
+    objects for the same number drive the same output."""
+
     OUT = 1
     IN = 0
     PULL_UP = 1
     IRQ_FALLING = 4
 
+    levels: ClassVar[dict] = {}
+    handlers: ClassVar[dict] = {}
+    writes: ClassVar[list] = []  # every (pin number, level) written, in order
+    on_write = None  # set by tests: called after every write
+
+    @classmethod
+    def reset_all(cls):
+        cls.levels.clear()
+        cls.handlers.clear()
+        cls.writes.clear()
+        cls.on_write = None
+
     def __init__(self, pin, mode=OUT, pull=None, value=None):
         self.id = pin
-        self._value = 1 if (mode == Pin.IN and pull == Pin.PULL_UP) else 0
+        Pin.levels.setdefault(pin, 1 if (mode == Pin.IN and pull == Pin.PULL_UP) else 0)
         if value is not None:
-            self._value = 1 if value else 0
-        self.handler = None
+            self._write(value)
+
+    def _write(self, v):
+        Pin.levels[self.id] = 1 if v else 0
+        Pin.writes.append((self.id, Pin.levels[self.id]))
+        if Pin.on_write:
+            Pin.on_write()
 
     def value(self, v=None):
         if v is None:
-            return self._value
-        self._value = 1 if v else 0
+            return Pin.levels[self.id]
+        self._write(v)
         return None
 
     def on(self):
-        self._value = 1
+        self._write(1)
 
     def off(self):
-        self._value = 0
+        self._write(0)
 
     def toggle(self):
-        self._value ^= 1
+        self._write(not Pin.levels[self.id])
 
     def irq(self, trigger=None, handler=None):
-        self.handler = handler
+        Pin.handlers[self.id] = handler
+
+    # Test helpers: a button to ground on an input with a pull-up.
+
+    def hold(self, bounces=0):
+        """Press and keep holding: a falling edge, then any contact bounce."""
+        for _ in range(bounces + 1):
+            Pin.levels[self.id] = 1
+            Pin.levels[self.id] = 0
+            if self.id in Pin.handlers:
+                Pin.handlers[self.id](self)
+
+    def release(self, bounces=0):
+        """Let go. Each bounce is another falling edge."""
+        if bounces:
+            self.hold(bounces - 1)
+        Pin.levels[self.id] = 1
 
     def press(self):
-        """Test helper: simulate a falling edge."""
-        self._value = 0
-        if self.handler:
-            self.handler(self)
-        self._value = 1
+        """A quick press and release."""
+        self.hold()
+        self.release()
 
 
 class I2C:
     """An I2C bus. Devices at the addresses in I2C.devices acknowledge; writes
-    to any other address fail as on real hardware (OSError ENODEV)."""
+    to any other address fail as on real hardware (OSError ENODEV). Tests can
+    change both sets at any time to unplug a device, plug it back in, or make
+    its writes fail part way (OSError EIO)."""
 
     devices: ClassVar[set] = set()  # set by tests: e.g. {0x3D} for the walk OLED
+    failing: ClassVar[set] = set()
 
     def __init__(self, *args, **kwargs):
         self.writes = []
@@ -65,6 +102,8 @@ class I2C:
     def _check(self, addr):
         if addr not in I2C.devices:
             raise OSError(19, "ENODEV")
+        if addr in I2C.failing:
+            raise OSError(5, "EIO")
 
 
 class _Memory:

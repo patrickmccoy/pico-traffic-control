@@ -71,7 +71,30 @@ def standard_cycle(primary_green_ms, secondary_green_ms, yellow_ms, all_red_ms, 
     )
 
 
-def validate_phases(phases, min_yellow_ms):
+class Limits:
+    """The shortest each kind of phase may be, in milliseconds."""
+
+    def __init__(self, green_ms, yellow_ms, all_red_ms, walk_ms, ped_clear_ms):
+        self.green_ms = green_ms
+        self.yellow_ms = yellow_ms
+        self.all_red_ms = all_red_ms
+        self.walk_ms = walk_ms
+        self.ped_clear_ms = ped_clear_ms
+
+    def minimum(self, phase):
+        """(what the phase is, the shortest it may be)."""
+        if phase.ped == WALK:
+            return "walk", self.walk_ms
+        if phase.ped == PED_CLEAR:
+            return "walk clearance", self.ped_clear_ms
+        if YELLOW in (phase.primary, phase.secondary):
+            return "yellow", self.yellow_ms
+        if GREEN in (phase.primary, phase.secondary):
+            return "green", self.green_ms
+        return "all red", self.all_red_ms
+
+
+def validate_phases(phases, limits):
     """Raise ValueError if the phase table breaks a safety rule. Checked once at startup.
 
     The sequence is checked twice, with every walk slot run and with every one
@@ -82,12 +105,15 @@ def validate_phases(phases, min_yellow_ms):
     if all(p.on_demand for p in phases):
         raise ValueError("every phase is on demand")
     for phase in phases:
-        _validate_phase(phase, min_yellow_ms)
+        _validate_phase(phase, limits)
+    first = phases[0]
+    if first.primary != RED or first.secondary != RED or first.ped != DONT_WALK or first.on_demand:
+        raise ValueError(f"{first.name}: the first phase must be an all-red that always runs")
     _validate_sequence(phases)
     _validate_sequence([p for p in phases if not p.on_demand])
 
 
-def _validate_phase(phase, min_yellow_ms):
+def _validate_phase(phase, limits):
     for aspect in (phase.primary, phase.secondary):
         if aspect not in ALLOWED_TRANSITIONS:
             raise ValueError(f"{phase.name}: unknown aspect {aspect}")
@@ -97,10 +123,11 @@ def _validate_phase(phase, min_yellow_ms):
         raise ValueError(f"{phase.name}: both directions are released at once")
     if phase.ped != DONT_WALK and (phase.primary != RED or phase.secondary != RED):
         raise ValueError(f"{phase.name}: walk signal on while traffic is released")
-    if YELLOW in (phase.primary, phase.secondary) and phase.duration_ms < min_yellow_ms:
-        raise ValueError(f"{phase.name}: yellow shorter than {min_yellow_ms} ms")
     if phase.duration_ms <= 0:
         raise ValueError(f"{phase.name}: duration must be positive")
+    kind, minimum = limits.minimum(phase)
+    if phase.duration_ms < minimum:
+        raise ValueError(f"{phase.name}: {kind} shorter than {minimum} ms")
 
 
 def _validate_sequence(phases):
@@ -140,13 +167,13 @@ class TrafficControl:
         secondary,
         walk_signal,
         phases,
-        min_yellow_ms,
+        limits,
         walk_button=None,
         status_led=None,
         tick_ms=50,
         startup_flash_ms=0,
     ):
-        validate_phases(phases, min_yellow_ms)
+        validate_phases(phases, limits)
         self.primary = primary
         self.secondary = secondary
         self.walk_signal = walk_signal
@@ -174,6 +201,7 @@ class TrafficControl:
         self._index = 0
         self._phase_start = self._last_tick
         self._last_flash = self._phase_start
+        self._reds_lit = False  # which half of the red flash we are in
         self.log("controller started")
         # Like a real controller, flash red for a while after every power-up or
         # reset before starting the cycle.
@@ -181,9 +209,8 @@ class TrafficControl:
         self.starting = startup_flash_ms > 0
         if self.starting:
             self.log(f"startup flash ({startup_flash_ms // 1000} s)")
-            self.primary.all_off()
-            self.secondary.all_off()
-            if self._show_ped(DONT_WALK, self._phase_start):
+            dark = self._command("primary", self.primary, OFF) and self._command("secondary", self.secondary, OFF)
+            if dark and self._show_ped(DONT_WALK, self._phase_start):
                 self._flash_reds(self._phase_start, force=True)
         else:
             self._enter(0, self._phase_start)
@@ -259,6 +286,8 @@ class TrafficControl:
             self._enter(0, now)
             return
         self._flash_reds(now)
+        if self.faulted:
+            return
         # Only red may light during the startup flash, with the hand steady.
         for name, light in (("primary", self.primary), ("secondary", self.secondary)):
             aspect = light.aspect()
@@ -303,10 +332,27 @@ class TrafficControl:
             return
         # Turn the light that is stopping to red first, so the two
         # directions are never both released, even for an instant.
-        for light, aspect in self._stop_first(phase):
-            light.show(aspect)
+        for name, light, aspect in self._stop_first(phase):
+            if not self._command(name, light, aspect):
+                return
         if phase.ped != DONT_WALK:
             self._show_ped(phase.ped, now)
+
+    def _command(self, name, light, aspect):
+        """Set a light (OFF for dark). Returns False (after faulting) if it can't be written.
+
+        GPIO writes don't fail, but lights on a bus can. In fault mode this
+        still contains the error, so one dead light never stops the others.
+        """
+        try:
+            if aspect == OFF:
+                light.all_off()
+            else:
+                light.show(aspect)
+        except Exception as e:  # noqa: BLE001 — whatever went wrong, the other lights must still be made safe
+            self.fault(f"{name} light error: {e!r}")
+            return False
+        return True
 
     def _show_ped(self, state, now):
         """Set the walk signal. Returns False (after faulting) if the display failed."""
@@ -318,10 +364,10 @@ class TrafficControl:
         return True
 
     def _stop_first(self, phase):
-        pairs = [(self.primary, phase.primary), (self.secondary, phase.secondary)]
+        steps = [("primary", self.primary, phase.primary), ("secondary", self.secondary, phase.secondary)]
         if phase.primary != RED:
-            pairs.reverse()
-        return pairs
+            steps.reverse()
+        return steps
 
     def _check_outputs(self):
         """Read the pins back and fault if what is lit breaks the rules."""
@@ -338,26 +384,33 @@ class TrafficControl:
             self.fault(f"outputs do not match phase {self.phase.name}")
 
     def fault(self, reason):
-        """Latch into flashing red with a steady don't-walk hand. Only a reset clears it."""
+        """Latch into flashing red with a steady don't-walk hand. Only a reset clears it.
+
+        The signals are made safe before anything else: logging and on_fault
+        (which writes to flash) can be slow, and a conflict must not stay lit
+        while they run. Each output is handled on its own, so one that can't
+        be reached doesn't stop the rest.
+        """
         if self.faulted:
             return
         self.faulted = True
         self.fault_reason = reason
         self.fault_at_ms = self.uptime_ms
+        self.walk_pending = False
+        self._reds_lit = False
+        self._last_flash = time.ticks_ms()
+        self._command("primary", self.primary, OFF)
+        self._command("secondary", self.secondary, OFF)
+        try:
+            self.walk_signal.show(DONT_WALK)
+        except Exception:  # noqa: BLE001, S110 — display is unreachable; nothing more we can do with it
+            pass
         self.log("FAULT: " + reason)
         if self.on_fault is not None:
             try:
                 self.on_fault(reason, self.fault_at_ms)
             except Exception as e:  # noqa: BLE001 — recording a fault must never stop the fault flash
                 self.log(f"could not record fault: {e!r}")
-        self.walk_pending = False
-        self.primary.all_off()
-        self.secondary.all_off()
-        try:
-            self.walk_signal.show(DONT_WALK)
-        except OSError:
-            pass  # display is unreachable; nothing more we can do with it
-        self._last_flash = time.ticks_ms()
 
     def snapshot(self, since=None):
         """The controller's state as plain data, for the status page.
@@ -427,8 +480,12 @@ class TrafficControl:
     def _flash_reds(self, now, force=False):
         if force or time.ticks_diff(now, self._last_flash) >= self.FAULT_FLASH_MS:
             self._last_flash = now
-            self.primary.toggle_red()
-            self.secondary.toggle_red()
+            self._reds_lit = not self._reds_lit
+            # Set every lamp rather than toggle the reds, so a light that was
+            # out of reach when the fault latched is put right once it answers.
+            aspect = RED if self._reds_lit else OFF
+            self._command("primary", self.primary, aspect)
+            self._command("secondary", self.secondary, aspect)
 
 
 class TrafficLight:
@@ -459,9 +516,6 @@ class TrafficLight:
         if lit == (0, 0, 0):
             return OFF
         return MIXED
-
-    def toggle_red(self):
-        self.red.toggle()
 
     def all_off(self):
         self.red.off()

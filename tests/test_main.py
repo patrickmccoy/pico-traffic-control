@@ -298,3 +298,115 @@ def test_main_with_wifi_serves_the_status_page(board, monkeypatch):
     assert "web: status page on port 0" in messages
     assert any(m.startswith("wifi: joined home") for m in messages)
     network.reset()
+
+
+# --- Mistakes and failures must not stop the lights ---------------------------------
+
+def events(control):
+    return [m for _, _, m in control.events]
+
+
+def tick(control, board, ms):
+    for _ in range(ms // 50):
+        board.advance(50)
+        control.tick()
+
+
+@pytest.mark.parametrize("setting, value, reason", [
+    ("YELLOW_MS", 1500, "primary yellow: yellow shorter than 2000 ms"),
+    ("ALL_RED_MS", 1, "all red: all red shorter than 1000 ms"),
+    ("WALK_MS", 100, "walk: walk shorter than 4000 ms"),
+    ("PED_CLEAR_MS", 100, "ped clearance: walk clearance shorter than 3000 ms"),
+    ("SECONDARY_GREEN_MS", 0, "secondary green: duration must be positive"),
+    ("YELLOW_MS", "2000", "bad signal timing"),
+    ("STARTUP_FLASH_MS", "5 s", "bad signal timing"),
+])
+def test_a_bad_timing_flashes_red_and_says_why(board, monkeypatch, setting, value, reason):
+    monkeypatch.setattr(config, setting, value)
+    control = main.build_controller()
+    assert control.faulted and reason in control.fault_reason
+    seen = set()
+    for _ in range(40):
+        tick(control, board, 50)
+        seen.add((control.primary.aspect(), control.secondary.aspect()))
+    assert seen == {("R", "R"), ("-", "-")}
+
+
+def test_a_bad_timing_is_reported_even_if_the_display_is_missing_too(board, monkeypatch):
+    monkeypatch.setattr(machine.I2C, "devices", set())
+    monkeypatch.setattr(config, "YELLOW_MS", 1500)
+    control = main.build_controller()
+    assert "display" in control.fault_reason
+    assert any("yellow shorter" in m for m in events(control))
+
+
+def test_a_typo_in_secrets_only_turns_wifi_off(board, monkeypatch, tmp_path):
+    (tmp_path / "secrets.py").write_text('WIFI_SSID = "home\n')
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "secrets", raising=False)
+    control = run_main_briefly()
+    assert any("secrets.py has an error" in m for m in events(control))
+    assert control.tick_count > 0 and not control.faulted
+
+
+def test_a_status_page_that_cannot_start_leaves_the_lights_running(board, monkeypatch):
+    def broken(control, boot):
+        raise OSError(98, "EADDRINUSE")
+
+    monkeypatch.setattr(main, "start_network", broken)
+    control = run_main_briefly()
+    assert any("status page not started" in m for m in events(control))
+    assert control.tick_count > 10 and not control.faulted
+
+
+def test_ctrl_c_with_one_dead_light_still_sets_the_others(board, monkeypatch):
+    control = main.build_controller()
+    main._running["control"] = control
+    control.secondary.show("G")
+
+    def dead(aspect):
+        raise OSError(5, "EIO")
+
+    monkeypatch.setattr(control.primary, "show", dead)
+    main.stop_safely()
+    assert control.secondary.aspect() == "R" and control.walk_signal.state == DONT_WALK
+
+
+# --- The wiring matches config.py ---------------------------------------------------
+
+@pytest.mark.parametrize("light, lamps", [
+    ("primary", {"R": "RED_LED", "Y": "YELLOW_LED", "G": "GREEN_LED"}),
+    ("secondary", {"R": "RED2_LED", "Y": "YELLOW2_LED", "G": "GREEN2_LED"}),
+])
+def test_each_lamp_is_on_its_configured_pin(board, light, lamps):
+    control = main.build_controller()
+    control.primary.all_off()
+    control.secondary.all_off()
+    traffic_pins = {getattr(config, n) for n in
+                    ("RED_LED", "YELLOW_LED", "GREEN_LED", "RED2_LED", "YELLOW2_LED", "GREEN2_LED")}
+    assert len(traffic_pins) == 6
+    for aspect, name in lamps.items():
+        getattr(control, light).show(aspect)
+        assert {p for p in traffic_pins if machine.Pin.levels[p]} == {getattr(config, name)}
+
+
+def test_oled_is_reset_with_a_low_pulse_before_use(board):
+    main.open_walk_display()
+    assert [v for p, v in machine.Pin.writes if p == config.OLED_RESET_PIN] == [1, 0, 1]
+
+
+@pytest.mark.parametrize("break_it", [
+    lambda: machine.I2C.devices.discard(config.OLED_ADDRESS),
+    lambda: machine.I2C.failing.add(config.OLED_ADDRESS),
+])
+def test_losing_the_oled_mid_cycle_faults_and_its_return_does_not_clear_it(board, break_it):
+    control = main.build_controller()
+    tick(control, board, config.STARTUP_FLASH_MS + 3000)
+    assert control.phase.name == "primary green"
+    break_it()
+    tick(control, board, config.PRIMARY_GREEN_MS)
+    assert control.faulted and "display" in control.fault_reason
+    machine.I2C.devices.add(config.OLED_ADDRESS)
+    machine.I2C.failing.clear()
+    tick(control, board, 5000)
+    assert control.faulted

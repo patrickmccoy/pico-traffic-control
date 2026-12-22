@@ -6,6 +6,7 @@ from traffic_control import (
     GREEN,
     RED,
     YELLOW,
+    Limits,
     Phase,
     TrafficControl,
     TrafficLight,
@@ -17,6 +18,7 @@ from walk_signal import BLANK, DONT_WALK, HAND, PED_CLEAR, PERSON, WALK, WalkSig
 
 TIMES = {"primary_green_ms": 8000, "secondary_green_ms": 5000, "yellow_ms": 2000, "all_red_ms": 1000,
              "walk_ms": 7000, "ped_clear_ms": 10000}
+LIMITS = Limits(green_ms=1000, yellow_ms=2000, all_red_ms=1000, walk_ms=1000, ped_clear_ms=1000)
 
 
 def make_controller(clock, display=True, countdown=False, startup_flash_ms=0):
@@ -26,7 +28,7 @@ def make_controller(clock, display=True, countdown=False, startup_flash_ms=0):
     led = StatusLed("LED", ack_ms=1000, toggle_ms=100)
     control = TrafficControl(
         TrafficLight(6, 7, 8), TrafficLight(10, 11, 12), walk_signal,
-        standard_cycle(**TIMES), 2000, walk_button=button, status_led=led,
+        standard_cycle(**TIMES), LIMITS, walk_button=button, status_led=led,
         startup_flash_ms=startup_flash_ms,
     )
     return control, button, led, display
@@ -45,7 +47,7 @@ def run(control, clock, ms, step=50):
 
 
 def test_standard_cycle_is_valid():
-    validate_phases(standard_cycle(**TIMES), 2000)
+    validate_phases(standard_cycle(**TIMES), LIMITS)
 
 
 @pytest.mark.parametrize("phases, message", [
@@ -60,7 +62,7 @@ def test_standard_cycle_is_valid():
 ])
 def test_validation_rejects_unsafe_walk_tables(phases, message):
     with pytest.raises(ValueError, match=message):
-        validate_phases(phases, 2000)
+        validate_phases(phases, LIMITS)
 
 
 def test_walk_slots_are_skipped_without_a_request(clock):
@@ -215,7 +217,7 @@ def test_bench_mode_runs_walks_without_a_display(clock, capsys):
     button = WalkButton(9)
     control = TrafficControl(
         TrafficLight(6, 7, 8), TrafficLight(10, 11, 12), walk_signal,
-        standard_cycle(**TIMES), 2000, walk_button=button,
+        standard_cycle(**TIMES), LIMITS, walk_button=button,
     )
     button._pin.press()
     seen = run(control, clock, 30000)
@@ -372,6 +374,26 @@ def test_fault_hook_records_the_fault(clock):
     assert recorded == [("display gone", 1000)]
 
 
+def test_lights_are_safe_before_a_fault_is_recorded(clock):
+    """Recording writes to flash, which is slow; the green must not stay lit meanwhile."""
+    control, *_ = make_controller(clock)
+    run(control, clock, 2000)
+    seen = []
+    control.on_fault = lambda reason, at: seen.append((control.primary.aspect(), control.secondary.aspect()))
+    control.fault("test")
+    assert seen == [("-", "-")]
+
+
+@pytest.mark.parametrize("ms, phase", [(12_000, "walk"), (19_000, "ped clearance")])
+def test_a_fault_during_a_walk_shows_the_steady_hand(clock, ms, phase):
+    control, button, _, display = make_controller(clock)
+    button._pin.press()
+    run(control, clock, ms)
+    assert control.phase.name == phase
+    control.fault("test")
+    assert control.walk_signal.state == DONT_WALK and display.frames[-1] == HAND
+
+
 def test_failing_fault_hook_still_faults(clock):
     control, *_ = make_controller(clock)
 
@@ -398,7 +420,7 @@ SY = Phase("secondary yellow", RED, YELLOW, 2000)
 
 
 def test_minimal_two_way_table_is_valid():
-    validate_phases([R0, PG, PY, R1, SG, SY], 2000)
+    validate_phases([R0, PG, PY, R1, SG, SY], LIMITS)
 
 
 @pytest.mark.parametrize("phases, message", [
@@ -408,6 +430,16 @@ def test_minimal_two_way_table_is_valid():
     ([Phase("x", GREEN, GREEN, 1000)], "both directions are released at once"),
     ([R0, PG, Phase("short yellow", YELLOW, RED, 1999)], "yellow shorter than 2000 ms"),
     ([Phase("x", RED, RED, 0)], "duration must be positive"),
+    ([Phase("x", RED, RED, 999)], "all red shorter than 1000 ms"),
+    ([R0, Phase("x", GREEN, RED, 999), PY], "green shorter than 1000 ms"),
+    ([R0, Phase("x", RED, RED, 999, ped=WALK)], "walk shorter than 1000 ms"),
+    ([R0, Phase("x", RED, RED, 999, ped=PED_CLEAR)], "walk clearance shorter than 1000 ms"),
+    # after a reset the cycle starts at the first phase, so it must be all red
+    ([PG, PY, R1, SG, SY, R0], "the first phase must be an all-red"),
+    ([Phase("x", RED, RED, 1000, on_demand=True), R0, PG, PY], "the first phase must be an all-red"),
+    # a walk needs both directions stopped
+    ([R0, Phase("x", GREEN, RED, 1000, ped=WALK)], "walk signal on while traffic is released"),
+    ([R0, Phase("x", RED, GREEN, 1000, ped=WALK)], "walk signal on while traffic is released"),
     # green must go through yellow, and red can't go straight to yellow
     ([R0, PG, R1], "primary light cannot go G to R"),
     ([R0, Phase("y", YELLOW, RED, 2000)], "primary light cannot go R to Y"),
@@ -416,25 +448,26 @@ def test_minimal_two_way_table_is_valid():
     ([R0, PG, PY, R1, SG], "secondary green -> all red: secondary light cannot go G to R"),
     # one direction stopping and the other starting need an all-red phase between
     ([R0, PG, PY, SG, SY], "primary yellow -> secondary green: no all-red gap between directions"),
+    ([R0, SG, SY, PG, PY], "secondary yellow -> primary green: no all-red gap between directions"),
 ])
 def test_validation_rejects_unsafe_tables(phases, message):
     with pytest.raises(ValueError, match=message):
-        validate_phases(phases, 2000)
+        validate_phases(phases, LIMITS)
 
 
 def test_table_must_be_safe_with_walk_slots_skipped_too():
     # Here the on-demand phase is the only all-red gap between the directions,
     # so the table is unsafe whenever nobody presses the button.
     gap = Phase("all red (on demand)", RED, RED, 1000, on_demand=True)
-    validate_phases([R0, PG, PY, gap, R1, SG, SY], 2000)  # an always-run gap as well: fine
+    validate_phases([R0, PG, PY, gap, R1, SG, SY], LIMITS)  # an always-run gap as well: fine
     with pytest.raises(ValueError, match="no all-red gap between directions"):
-        validate_phases([R0, PG, PY, gap, SG, SY], 2000)
+        validate_phases([R0, PG, PY, gap, SG, SY], LIMITS)
 
 
 def test_controller_refuses_an_unsafe_table(clock):
     with pytest.raises(ValueError):
         TrafficControl(TrafficLight(6, 7, 8), TrafficLight(10, 11, 12), WalkSignal(FakeDisplay()),
-                       [R0, PG, R1], 2000)
+                       [R0, PG, R1], LIMITS)
 
 
 # --- The runtime monitor: pins read back every tick ------------------------------

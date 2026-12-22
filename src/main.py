@@ -9,7 +9,14 @@ from machine import I2C, Pin
 import config
 import watchdog
 from status_led import StatusLed
-from traffic_control import RED, TrafficControl, TrafficLight, standard_cycle
+from traffic_control import (
+    RED,
+    Limits,
+    Phase,
+    TrafficControl,
+    TrafficLight,
+    standard_cycle,
+)
 from walk_button import WalkButton
 from walk_signal import DONT_WALK, OledWalkDisplay, WalkSignal
 
@@ -22,6 +29,9 @@ def make_wifi(log):
         import secrets
     except ImportError:
         log("wifi: no secrets.py on the board; Wi-Fi and the status page are off")
+        return None
+    except Exception as e:  # noqa: BLE001 — e.g. a missing quote; the lights must run without Wi-Fi
+        log(f"wifi: secrets.py has an error; Wi-Fi and the status page are off: {e!r}")
         return None
     from wifi import WifiManager
 
@@ -75,25 +85,45 @@ def build_controller():
         print("*" * 60)
         walk_signal = WalkSignal(None, config.PED_FLASH_MS, bench=True, countdown=config.PED_COUNTDOWN_ENABLED)
     walk_button = WalkButton(config.WALK_BUTTON)
-    phases = standard_cycle(
-        config.PRIMARY_GREEN_MS,
-        config.SECONDARY_GREEN_MS,
-        config.YELLOW_MS,
-        config.ALL_RED_MS,
-        config.WALK_MS,
-        config.PED_CLEAR_MS,
-    )
-    return TrafficControl(
-        main_light,
-        secondary_light,
-        walk_signal,
-        phases,
-        config.MIN_YELLOW_MS,
-        walk_button=walk_button,
-        status_led=status_led,
-        tick_ms=config.TICK_MS,
-        startup_flash_ms=config.STARTUP_FLASH_MS,
-    )
+
+    def controller(phases, limits, tick_ms, startup_flash_ms):
+        return TrafficControl(
+            main_light,
+            secondary_light,
+            walk_signal,
+            phases,
+            limits,
+            walk_button=walk_button,
+            status_led=status_led,
+            tick_ms=tick_ms,
+            startup_flash_ms=startup_flash_ms,
+        )
+
+    try:
+        phases = standard_cycle(
+            config.PRIMARY_GREEN_MS,
+            config.SECONDARY_GREEN_MS,
+            config.YELLOW_MS,
+            config.ALL_RED_MS,
+            config.WALK_MS,
+            config.PED_CLEAR_MS,
+        )
+        limits = Limits(
+            config.MIN_GREEN_MS,
+            config.MIN_YELLOW_MS,
+            config.MIN_ALL_RED_MS,
+            config.MIN_WALK_MS,
+            config.MIN_PED_CLEAR_MS,
+        )
+        return controller(phases, limits, config.TICK_MS, config.STARTUP_FLASH_MS)
+    except Exception as e:  # noqa: BLE001 — a bad setting must flash red, not leave the lights dark
+        problem = f"bad signal timing in config.py: {e}"
+    # Nothing to run: an all-red table that is never stepped, faulted from the start.
+    control = controller([Phase("all red", RED, RED, 1000)], Limits(1, 1, 1, 1, 1), 50, 0)
+    if control.faulted:
+        control.log(problem)  # already faulted, e.g. no walk display: report this too
+    control.fault(problem)
+    return control
 
 
 async def control_loop(control, dog):
@@ -205,10 +235,19 @@ async def main():
     asyncio.create_task(control_loop(control, dog))
     print("pico-traffic-control running; Ctrl-C to stop")
 
+    try:
+        await start_network(control, boot)
+    except Exception as e:  # noqa: BLE001 — returning from main() would stop the control loop
+        control.log(f"network: status page not started: {e!r}")
+    while True:
+        await asyncio.sleep(3600)
+
+
+async def start_network(control, boot):
+    """Start Wi-Fi and the status page, if configured."""
     wifi = make_wifi(control.log)
     if wifi is None:
-        while True:
-            await asyncio.sleep(3600)
+        return
 
     from web_status import StatusServer
 
@@ -221,8 +260,6 @@ async def main():
     wifi.busy = mark_busy(watchdog.WIFI)
     asyncio.create_task(wifi.run())
     await server.start()
-    while True:
-        await asyncio.sleep(3600)
 
 
 def stop_safely():
@@ -232,12 +269,16 @@ def stop_safely():
     watchdog.disarm()
     control = _running.get("control")
     if control is not None:
-        for light in (control.primary, control.secondary):
-            light.show(RED)
-        try:
-            control.walk_signal.show(DONT_WALK)
-        except OSError:
-            pass
+        # Each on its own: one that can't be reached must not leave the others lit.
+        for show, state in (
+            (control.primary.show, RED),
+            (control.secondary.show, RED),
+            (control.walk_signal.show, DONT_WALK),
+        ):
+            try:
+                show(state)
+            except Exception as e:  # noqa: BLE001
+                print(f"could not set {state}: {e!r}")
     print("stopped: watchdog off, all signals red. Reset the board to restart.")
 
 

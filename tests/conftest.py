@@ -1,8 +1,17 @@
 import time
 
+import machine
 import pytest
 
 TICKS_PERIOD = 1 << 30  # MicroPython's ticks_ms() wraps at 2**30 ms (about 12.4 days)
+
+
+@pytest.fixture(autouse=True)
+def fresh_board():
+    """Pins and the I2C bus keep their state between objects, so clear it per test."""
+    machine.Pin.reset_all()
+    machine.I2C.devices = set()
+    machine.I2C.failing = set()
 
 
 class FakeClock:

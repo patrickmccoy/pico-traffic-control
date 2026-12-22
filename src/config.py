@@ -35,11 +35,19 @@ WALK_SIGNAL_ENABLED = True
 PRIMARY_GREEN_MS = 8000
 SECONDARY_GREEN_MS = 5000
 YELLOW_MS = 2000
-MIN_YELLOW_MS = 2000  # safety floor: the controller refuses shorter yellows
 ALL_RED_MS = 1000
 WALK_MS = 7000  # steady walking person
 PED_CLEAR_MS = 10000  # flashing hand
 PED_FLASH_MS = 500
+
+# Safety floors, in milliseconds. If a timing above is shorter than its floor,
+# the controller flashes red and reports it instead of running the cycle.
+MIN_GREEN_MS = 2000
+MIN_YELLOW_MS = 2000
+MIN_ALL_RED_MS = 1000
+MIN_WALK_MS = 4000
+MIN_PED_CLEAR_MS = 3000
+
 # Count down the flashing-hand clearance in seconds, beside a half-size icon
 # on the walk OLED. False shows the full-size icon only.
 PED_COUNTDOWN_ENABLED = True
